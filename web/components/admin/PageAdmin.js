@@ -107,6 +107,8 @@ const getRolePermissions = (session) => {
   }
 }
 
+const countFolders = (count) => `${count} ${count === 1 ? 'folder' : 'folders'}`
+
 // Network failures and non-JSON error pages are reported like any other failure
 const postMaintenanceAction = async (action, payload = {}) => {
   try {
@@ -183,13 +185,13 @@ const MaintenancePanel = () => {
       }
       if (result.failed > 0) {
         showSnackbar(
-          `Cleanup incomplete: ${result.deleted} folders deleted, ${result.failed} could not be deleted (see server logs)`,
+          `Cleanup incomplete: ${countFolders(result.deleted)} deleted, ${result.failed} could not be deleted (see server logs)`,
           'warning',
         )
         return
       }
       showSnackbar(
-        `Cleanup successful: ${result.deleted} folders deleted`,
+        `Cleanup successful: ${countFolders(result.deleted)} deleted`,
         'success',
       )
     },
@@ -295,7 +297,7 @@ const UnusedUploadsCleanupPreview = ({ preview }) => {
   if (preview.error) {
     return (
       <Alert severity="error">
-        Cannot compute the cleanup, nothing will be deleted: {preview.error}
+        Cannot compute the cleanup: {preview.error}
       </Alert>
     )
   }
@@ -305,18 +307,20 @@ const UnusedUploadsCleanupPreview = ({ preview }) => {
   return (
     <Stack spacing={2}>
       <Typography variant="body1">
-        {unused} of {all} upload folders are referenced nowhere in the database
-        and older than 24 hours.
+        Referenced nowhere in the database and older than 24 hours: {unused} of{' '}
+        {countFolders(all)}.
       </Typography>
       <Typography variant="body2">
-        {referenced} distinct upload folders are referenced. Uploads less than
-        24 hours old are always kept: their content may not be saved yet.
+        Referenced in the database: {countFolders(referenced)}. Uploads less
+        than 24 hours old are always kept: their content may not be saved yet.
       </Typography>
       {unused > 0 ? (
         <Alert severity="warning">
-          Confirm to delete these {unused} folders. This cannot be undone.
-          Questions exported to a file keep only the address of their images: if
-          they are re-imported later, images deleted here will be missing.
+          Confirm to delete{' '}
+          {unused === 1 ? 'this folder' : `these ${unused} folders`}. This
+          cannot be undone. Questions exported to a file keep only the address
+          of their images: if they are re-imported later, images deleted here
+          will be missing.
         </Alert>
       ) : (
         <Alert severity="info">Nothing to delete.</Alert>
