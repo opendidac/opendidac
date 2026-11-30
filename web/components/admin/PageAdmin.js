@@ -28,7 +28,7 @@ import {
 } from '@mui/material'
 import LayoutMain from '../layout/LayoutMain'
 import BackButton from '../layout/BackButton'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import DialogFeedback from '../feedback/DialogFeedback'
 import { LoadingButton } from '@mui/lab'
 import { useSnackbar } from '@/context/SnackbarContext'
@@ -107,6 +107,27 @@ const getRolePermissions = (session) => {
   }
 }
 
+// Network failures and non-JSON error pages are reported like any other failure
+const postMaintenanceAction = async (action, payload = {}) => {
+  try {
+    const response = await fetch('/api/maintenance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...payload }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (response.ok) return { result }
+    return {
+      error:
+        result.message ??
+        result.error ??
+        `${response.status} ${response.statusText}`,
+    }
+  } catch (error) {
+    return { error: error.message }
+  }
+}
+
 // Maintenance Panel Component
 const MaintenancePanel = () => {
   const [anchorElUser, setAnchorEl] = useState(null)
@@ -117,6 +138,8 @@ const MaintenancePanel = () => {
     useState(false)
   const [runningAllSandbox, setRunningAllSandbox] = useState(false)
   const [runningUploadsCleanup, setRunningUploadsCleanup] = useState(false)
+  const [uploadsCleanupPreview, setUploadsCleanupPreview] = useState(null)
+  const latestPreviewRequest = useRef(0)
 
   const runAllSandboxesAndUpdateExpectedOutput = useCallback(async () => {
     setRunningAllSandbox(true)
@@ -134,25 +157,44 @@ const MaintenancePanel = () => {
     )
   }, [showSnackbar])
 
-  const cleanupUnusedUploads = useCallback(async () => {
-    setRunningUploadsCleanup(true)
-    const response = await fetch('/api/maintenance', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'cleanup_unused_uploads',
-        options: {
-          domaine: window.location.origin,
-        },
-      }),
-    }).then((res) => res.json())
-    setRunningUploadsCleanup(false)
+  const openUnusedUploadsCleanup = useCallback(async () => {
+    const request = ++latestPreviewRequest.current
+    setUploadsCleanupPreview(null)
+    setOpenUnusedUploadsCleanupDialog(true)
+    const preview = await postMaintenanceAction('preview_unused_uploads')
+    // A slower answer to an earlier opening of the dialog must not replace this one
+    if (request === latestPreviewRequest.current) {
+      setUploadsCleanupPreview(preview)
+    }
+  }, [])
 
-    showSnackbar(
-      `Cleanup successful: ${response.deleted} files deleted`,
-      'success',
-    )
-  }, [showSnackbar])
+  const cleanupUnusedUploads = useCallback(
+    async (folders) => {
+      setRunningUploadsCleanup(true)
+      const { result, error } = await postMaintenanceAction(
+        'cleanup_unused_uploads',
+        { folders },
+      )
+      setRunningUploadsCleanup(false)
+
+      if (error) {
+        showSnackbar(`Cleanup failed: ${error}`, 'error')
+        return
+      }
+      if (result.failed > 0) {
+        showSnackbar(
+          `Cleanup incomplete: ${result.deleted} folders deleted, ${result.failed} could not be deleted (see server logs)`,
+          'warning',
+        )
+        return
+      }
+      showSnackbar(
+        `Cleanup successful: ${result.deleted} folders deleted`,
+        'success',
+      )
+    },
+    [showSnackbar],
+  )
 
   return (
     <Stack direction="row" spacing={1}>
@@ -188,7 +230,7 @@ const MaintenancePanel = () => {
           </LoadingButton>
           <LoadingButton
             color="info"
-            onClick={() => setOpenUnusedUploadsCleanupDialog(true)}
+            onClick={openUnusedUploadsCleanup}
             loading={runningUploadsCleanup}
             fullWidth
           >
@@ -228,19 +270,57 @@ const MaintenancePanel = () => {
       <DialogFeedback
         open={openUnusedUploadsCleanupDialog}
         onClose={() => setOpenUnusedUploadsCleanupDialog(false)}
-        onConfirm={() => cleanupUnusedUploads()}
+        onConfirm={
+          uploadsCleanupPreview?.result?.unused.length > 0
+            ? () => cleanupUnusedUploads(uploadsCleanupPreview.result.unused)
+            : undefined
+        }
         title="Cleanup unused uploads"
         content={
-          <Stack spacing={2}>
-            <Typography variant="body1">
-              This action will cleanup all unused uploads.
-            </Typography>
-            <Typography variant="body2">
-              Are you sure you want to cleanup all unused uploads?
-            </Typography>
-          </Stack>
+          <UnusedUploadsCleanupPreview preview={uploadsCleanupPreview} />
         }
       />
+    </Stack>
+  )
+}
+
+const UnusedUploadsCleanupPreview = ({ preview }) => {
+  if (!preview) {
+    return (
+      <Typography variant="body1">
+        Searching the database for references to uploads…
+      </Typography>
+    )
+  }
+  if (preview.error) {
+    return (
+      <Alert severity="error">
+        Cannot compute the cleanup, nothing will be deleted: {preview.error}
+      </Alert>
+    )
+  }
+
+  const { all, referenced } = preview.result
+  const unused = preview.result.unused.length
+  return (
+    <Stack spacing={2}>
+      <Typography variant="body1">
+        {unused} of {all} upload folders are referenced nowhere in the database
+        and older than 24 hours.
+      </Typography>
+      <Typography variant="body2">
+        {referenced} distinct upload folders are referenced. Uploads less than
+        24 hours old are always kept: their content may not be saved yet.
+      </Typography>
+      {unused > 0 ? (
+        <Alert severity="warning">
+          Confirm to delete these {unused} folders. This cannot be undone.
+          Questions exported to a file keep only the address of their images: if
+          they are re-imported later, images deleted here will be missing.
+        </Alert>
+      ) : (
+        <Alert severity="info">Nothing to delete.</Alert>
+      )}
     </Stack>
   )
 }
