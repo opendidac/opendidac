@@ -20,6 +20,10 @@ import { withAuthorization } from '@/middleware/withAuthorization'
 import { withApiContext } from '@/middleware/withApiContext'
 import { runSandbox } from '@/sandbox/runSandboxTC'
 import { CodeQuestionType, Role } from '@prisma/client'
+import {
+  findReferencedAssetFolders,
+  selectUnusedFolders,
+} from '@/core/assets/unusedUploads'
 
 const migrateCodeQuestionsExpectedOutput = async (prisma) => {
   // Select all Code questions of type codeWriting
@@ -89,105 +93,115 @@ const migrateCodeQuestionsExpectedOutput = async (prisma) => {
 
 const uploadsBasePath = path.join(process.cwd(), 'assets')
 
-const extractUrlsFromMarkdown = (markdown) => {
-  const regexp =
-    /!\[.*?\]\((?:https?:\/\/[^\/]+)?\/api\/assets\/[^\)]+\)|\[.*?\]\((?:https?:\/\/[^\/]+)?\/api\/assets\/[^\)]+\)/g
+const isMissing = (error) => error.code === 'ENOENT'
 
-  const urls = []
-  let match
-  while ((match = regexp.exec(markdown)) !== null) {
-    const urlMatch = match[0].match(
-      /\((http:\/\/localhost:3000\/api\/assets\/[^\)]+)\)/,
-    )
-    if (urlMatch && urlMatch[1]) {
-      urls.push(urlMatch[1])
-    }
+const listUploadFolders = async () => {
+  let directories
+  try {
+    directories = await fs.readdir(uploadsBasePath, { withFileTypes: true })
+  } catch (error) {
+    if (isMissing(error)) return [] // nothing uploaded yet
+    throw error
   }
-  return urls
+
+  const folders = await Promise.all(
+    directories
+      .filter((dirent) => dirent.isDirectory())
+      .map(async ({ name }) => {
+        try {
+          const { mtimeMs } = await fs.stat(path.join(uploadsBasePath, name))
+          return { name, modifiedAtMs: mtimeMs }
+        } catch (error) {
+          if (isMissing(error)) return null // removed meanwhile
+          throw error
+        }
+      }),
+  )
+  return folders.filter(Boolean)
 }
 
-const cleanupUnusedUploads = async (prisma, domainName) => {
-  /* IMPORTANT
-  
-    Get all markdown fields from the database
-    It is very important to keep this list up-to-date with all markdown fields that contain URLs
-    that may reference uploaded files.
+// Computed again on every call: the deletion never relies on an earlier preview
+const planUploadsCleanup = async (prisma) => {
+  const folders = await listUploadFolders()
+  const referenced = await findReferencedAssetFolders(prisma)
 
-    This list should be updated whenever a new markdown field is added to the database.
-
-    Missing fields may result in files being deleted even if they are still referenced in the database.
-
-  */
-
-  const markdownFields = [
-    ...(await prisma.evaluation.findMany({ select: { conditions: true } })).map(
-      (e) => e.conditions,
-    ),
-    ...(await prisma.question.findMany({ select: { content: true } })).map(
-      (q) => q.content,
-    ),
-    ...(await prisma.essay.findMany({ select: { solution: true } })).map(
-      (e) => e.solution,
-    ),
-    ...(
-      await prisma.studentAnswerEssay.findMany({ select: { content: true } })
-    ).map((sa) => sa.content),
-  ]
-
-  const referencedCUIDs = new Set()
-  markdownFields.forEach((field) => {
-    extractUrlsFromMarkdown(field).forEach((url) => {
-      const urlPath = new URL(url).pathname
-      const relativePath = urlPath.replace(/^\/+/, '').trim()
-      const cuid = relativePath.split('/')[2] // Extract the CUID
-      referencedCUIDs.add(cuid)
-    })
-  })
-
-  const allDirectories = await fs.readdir(uploadsBasePath, {
-    withFileTypes: true,
-  })
-  const allCUIDs = allDirectories
-    .filter((dirent) => dirent.isDirectory())
-    .map((dirent) => dirent.name)
-
-  const cuidToDelete = allCUIDs.filter((cuid) => !referencedCUIDs.has(cuid))
-
-  // Delete directories with non-referenced CUIDs
-  for (let cuid of cuidToDelete) {
-    await fs.rm(path.join(uploadsBasePath, cuid), {
-      recursive: true,
-      force: true,
-    })
+  // No reference at all means the search failed, not that every upload is unused
+  if (folders.length > 0 && referenced.size === 0) {
+    throw new Error(
+      'No upload is referenced anywhere in the database: nothing deleted',
+    )
   }
 
   return {
-    all: allCUIDs.length,
-    deleted: cuidToDelete.length,
-    referenced: referencedCUIDs.size,
+    all: folders.length,
+    referenced: referenced.size,
+    unused: selectUnusedFolders(folders, referenced, Date.now()),
+  }
+}
+
+// Deletes only folders the admin saw in the preview and that are still unused now
+const cleanupUnusedUploads = async (prisma, confirmedFolders) => {
+  const {
+    all,
+    referenced,
+    unused: stillUnused,
+  } = await planUploadsCleanup(prisma)
+  const confirmed = new Set(confirmedFolders)
+  const unused = stillUnused.filter((name) => confirmed.has(name))
+
+  // One folder that cannot be deleted must not stop the others, nor hide what was done
+  const failed = []
+  for (const name of unused) {
+    try {
+      await fs.rm(path.join(uploadsBasePath, name), {
+        recursive: true,
+        force: true,
+      })
+    } catch (error) {
+      console.error(`Error deleting upload folder ${name}:`, error)
+      failed.push(name)
+    }
+  }
+
+  return {
+    all,
+    referenced,
+    deleted: unused.length - failed.length,
+    failed: failed.length,
   }
 }
 
 const post = async (req, res, ctx) => {
   const { prisma } = ctx
-  const { action, options } = req.body
+  const { action, folders } = req.body
 
   switch (action) {
     case 'run_all_sandboxes_and_update_expected_output':
       const done = await migrateCodeQuestionsExpectedOutput(prisma)
       res.status(200).json({ done })
       break
+    case 'preview_unused_uploads':
+      try {
+        const { all, referenced, unused } = await planUploadsCleanup(prisma)
+        res.status(200).json({ all, referenced, unused })
+      } catch (error) {
+        console.error('Error previewing unused uploads:', error)
+        res.status(500).json({ message: error.message })
+      }
+      break
     case 'cleanup_unused_uploads':
-      const { all, deleted, referenced } = await cleanupUnusedUploads(
-        prisma,
-        options.domaine,
-      )
-      res.status(200).json({
-        message: 'Cleanup successful',
-        all,
-        deleted,
-        referenced,
-      })
+      try {
+        if (!Array.isArray(folders)) {
+          res
+            .status(400)
+            .json({ message: 'The folders to delete are required' })
+          break
+        }
+        res.status(200).json(await cleanupUnusedUploads(prisma, folders))
+      } catch (error) {
+        console.error('Error cleaning up unused uploads:', error)
+        res.status(500).json({ message: error.message })
+      }
       break
     default:
       res.status(400).json({ error: 'Invalid action specified' })
