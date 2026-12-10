@@ -29,21 +29,12 @@ import {
 import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 import type { IApiContext } from '@/core/types/api'
-import { applyPhaseTransition } from '@/core/evaluation/phaseTransition'
+import { moveEvaluationToPhase } from '@/core/evaluation/phaseTransition'
 import { checkTeamsReadiness } from '@/core/evaluation/meta'
 
 // Copying the questions of every team can take longer than the default
 // interactive transaction timeout
 const PHASE_TRANSITION_TIMEOUT_MS = 120_000
-
-const TRANSITION_SELECT = {
-  id: true,
-  kind: true,
-  phase: true,
-  durationActive: true,
-  durationHours: true,
-  durationMins: true,
-} as const satisfies Prisma.EvaluationSelect
 
 type PatchBody = Pick<Prisma.EvaluationUpdateInput, 'phase'>
 
@@ -106,7 +97,7 @@ const patch = async (
 
   const currentEvaluation = await prisma.evaluation.findUnique({
     where: { id: evaluationId },
-    select: TRANSITION_SELECT,
+    select: { kind: true },
   })
 
   if (!currentEvaluation) {
@@ -129,38 +120,14 @@ const patch = async (
     }
   }
 
-  // the teams of a meta-evaluation move with it, at the same instant
-  const now = new Date()
-
   const evaluation = await (prisma as PrismaClient).$transaction(
-    async (tx: Prisma.TransactionClient) => {
-      const updated = await applyPhaseTransition(
+    (tx: Prisma.TransactionClient) =>
+      moveEvaluationToPhase(
         tx,
-        currentEvaluation,
+        evaluationId,
         nextPhase as EvaluationPhase,
-        now,
-      )
-
-      if (isMeta) {
-        const teams = await tx.evaluation.findMany({
-          where: {
-            parentEvaluationId: evaluationId,
-            kind: EvaluationKind.TEAM,
-          },
-          select: TRANSITION_SELECT,
-        })
-        for (const team of teams) {
-          await applyPhaseTransition(
-            tx,
-            team,
-            nextPhase as EvaluationPhase,
-            now,
-          )
-        }
-      }
-
-      return updated
-    },
+        new Date(),
+      ),
     { timeout: PHASE_TRANSITION_TIMEOUT_MS },
   )
 

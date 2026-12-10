@@ -15,6 +15,7 @@
  */
 
 import {
+  EvaluationKind,
   EvaluationPhase,
   Prisma,
   QuestionSource,
@@ -160,4 +161,44 @@ export const applyPhaseTransition = async (
   }
 
   return db.evaluation.update({ where: { id: evaluation.id }, data })
+}
+
+const TRANSITION_SELECT = {
+  id: true,
+  kind: true,
+  phase: true,
+  durationActive: true,
+  durationHours: true,
+  durationMins: true,
+} as const satisfies Prisma.EvaluationSelect
+
+/**
+ * Moves an evaluation to its next phase. The teams of a meta-evaluation move
+ * with it, at the same instant `now`, so that they all start and end
+ * together.
+ */
+export const moveEvaluationToPhase = async (
+  db: Db,
+  evaluationId: string,
+  nextPhase: EvaluationPhase,
+  now: Date,
+) => {
+  const evaluation = await db.evaluation.findUniqueOrThrow({
+    where: { id: evaluationId },
+    select: TRANSITION_SELECT,
+  })
+
+  const updated = await applyPhaseTransition(db, evaluation, nextPhase, now)
+
+  if (evaluation.kind === EvaluationKind.META) {
+    const teams = await db.evaluation.findMany({
+      where: { parentEvaluationId: evaluationId, kind: EvaluationKind.TEAM },
+      select: TRANSITION_SELECT,
+    })
+    for (const team of teams) {
+      await applyPhaseTransition(db, team, nextPhase, now)
+    }
+  }
+
+  return updated
 }
