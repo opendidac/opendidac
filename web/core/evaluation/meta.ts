@@ -683,3 +683,18 @@ export const checkTeamsReadiness = async (
     })),
   )
 }
+
+/**
+ * Applies the same change to the teams of an evaluation. Archival follows the
+ * meta-evaluation: its teams are archived, kept or purged with it. Does
+ * nothing for an evaluation without teams.
+ */
+export const updateTeamsOf = (
+  db: Db,
+  evaluationId: string,
+  data: Prisma.EvaluationUpdateManyMutationInput,
+) =>
+  db.evaluation.updateMany({
+    where: { parentEvaluationId: evaluationId, kind: EvaluationKind.TEAM },
+    data,
+  })

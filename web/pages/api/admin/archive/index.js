@@ -31,6 +31,8 @@ const get = async (req, res, ctx) => {
   // Build mode-specific where conditions
   const getWhereCondition = (mode) => {
     const baseCondition = {
+      // teams are archived with their meta-evaluation
+      parentEvaluationId: null,
       phase: {
         in: [
           EvaluationPhase.IN_PROGRESS,

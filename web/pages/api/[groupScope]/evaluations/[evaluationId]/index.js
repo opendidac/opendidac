@@ -27,6 +27,7 @@ import {
 } from '@/middleware/withAuthorization'
 import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
+import { propagateSharedSettings } from '@/core/evaluation/meta'
 
 const get = async (req, res, ctx) => {
   const { prisma } = ctx
@@ -59,6 +60,16 @@ const get = async (req, res, ctx) => {
   res.status(200).json(evaluation)
 }
 
+/*
+ ** The teams of a meta-evaluation follow its shared settings, including the
+ ** end of the in-progress phase when the duration changes.
+ * */
+const propagateIfMeta = async (prisma, evaluation, evaluationId) => {
+  if (evaluation.kind === EvaluationKind.META) {
+    await propagateSharedSettings(prisma, evaluationId)
+  }
+}
+
 const patch = async (req, res, ctx) => {
   const { prisma } = ctx
   const { evaluationId } = req.query
@@ -68,6 +79,7 @@ const patch = async (req, res, ctx) => {
       id: evaluationId,
     },
     select: {
+      kind: true,
       phase: true,
       startAt: true,
       durationActive: true,
@@ -152,9 +164,13 @@ const patch = async (req, res, ctx) => {
     const signedDelta = action === 'reduce' ? -deltaMs : deltaMs
     const newEndAt = new Date(new Date(current.endAt).getTime() + signedDelta)
 
-    const updated = await prisma.evaluation.update({
-      where: { id: evaluationId },
-      data: { endAt: newEndAt },
+    const updated = await prisma.$transaction(async (prisma) => {
+      const evaluation = await prisma.evaluation.update({
+        where: { id: evaluationId },
+        data: { endAt: newEndAt },
+      })
+      await propagateIfMeta(prisma, currentEvaluation, evaluationId)
+      return evaluation
     })
 
     res.status(200).json(updated)
@@ -247,6 +263,12 @@ const patch = async (req, res, ctx) => {
     data.desktopAppRequired = Boolean(desktopAppRequired)
   }
 
+  if (currentEvaluation.kind === EvaluationKind.META) {
+    // students reach a meta-evaluation through the access lists of its teams
+    delete data.accessMode
+    delete data.accessList
+  }
+
   let evaluationAfterUpdate = undefined
   await prisma.$transaction(async (prisma) => {
     evaluationAfterUpdate = await prisma.evaluation.update({
@@ -255,6 +277,8 @@ const patch = async (req, res, ctx) => {
       },
       data: data,
     })
+
+    await propagateIfMeta(prisma, currentEvaluation, evaluationId)
 
     if (
       currentEvaluation.accessMode ===

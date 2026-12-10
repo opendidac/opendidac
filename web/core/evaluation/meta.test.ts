@@ -37,6 +37,7 @@ import {
   resolveTeamForStudent,
   toApiError,
   updateTeam,
+  updateTeamsOf,
 } from './meta'
 
 const META = {
@@ -481,5 +482,17 @@ describe('copyTeamComposition', () => {
     )
     expect(error.code).toBe('COMPOSITION_LOCKED')
     expect((db as any).evaluationToQuestion.deleteMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('updateTeamsOf', () => {
+  it('applies the change to the teams of the evaluation only', async () => {
+    const db = fakeDb()
+    await updateTeamsOf(db, 'meta', { archivalPhase: 'ARCHIVED' })
+
+    expect((db as any).evaluation.updateMany).toHaveBeenCalledWith({
+      where: { parentEvaluationId: 'meta', kind: EvaluationKind.TEAM },
+      data: { archivalPhase: 'ARCHIVED' },
+    })
   })
 })

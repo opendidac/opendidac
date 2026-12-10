@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
+import { EvaluationKind } from '@prisma/client'
+import { updateTeamsOf } from '@/core/evaluation/meta'
+
 /**
  * Purge student data for an evaluation while preserving composition and roster.
+ *
+ * A meta-evaluation is purged with its teams.
  *
  * KEPT:
  *  - Evaluation, EvaluationToQuestion (points/order), UserOnEvaluation (participants).
@@ -45,14 +50,27 @@ export const purgeEvaluationData = async (
   newArchivalPhase,
 ) => {
   return await prisma.$transaction(async (tx) => {
+    // A meta-evaluation is purged with its teams, which hold the answers
+    const teams = await tx.evaluation.findMany({
+      where: { parentEvaluationId: evaluationId, kind: EvaluationKind.TEAM },
+      select: { id: true },
+    })
+    const evaluationIds = [evaluationId, ...teams.map((team) => team.id)]
+
+    const purgeData = {
+      archivalPhase: newArchivalPhase,
+      purgedAt: new Date(),
+      purgedByUserEmail: userEmail,
+    }
+
     // Get evaluation questions and participants
     const [eToQs, participants] = await Promise.all([
       tx.evaluationToQuestion.findMany({
-        where: { evaluationId },
+        where: { evaluationId: { in: evaluationIds } },
         select: { questionId: true },
       }),
       tx.userOnEvaluation.findMany({
-        where: { evaluationId },
+        where: { evaluationId: { in: evaluationIds } },
         select: { userEmail: true },
       }),
     ])
@@ -64,16 +82,13 @@ export const purgeEvaluationData = async (
     if (questionIds.length === 0 || emails.length === 0) {
       const updatedEvaluation = await tx.evaluation.update({
         where: { id: evaluationId },
-        data: {
-          archivalPhase: newArchivalPhase,
-          purgedAt: new Date(),
-          purgedByUserEmail: userEmail,
-        },
+        data: purgeData,
         include: {
           group: true,
           purgedBy: true,
         },
       })
+      await updateTeamsOf(tx, evaluationId, purgeData)
 
       return {
         evaluation: updatedEvaluation,
@@ -137,16 +152,13 @@ export const purgeEvaluationData = async (
     // 5) Update the evaluation to set the purge date, user, and archival phase
     const updatedEvaluation = await tx.evaluation.update({
       where: { id: evaluationId },
-      data: {
-        archivalPhase: newArchivalPhase,
-        purgedAt: new Date(),
-        purgedByUserEmail: userEmail,
-      },
+      data: purgeData,
       include: {
         group: true,
         purgedBy: true,
       },
     })
+    await updateTeamsOf(tx, evaluationId, purgeData)
 
     return {
       evaluation: updatedEvaluation,
