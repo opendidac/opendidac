@@ -15,7 +15,7 @@
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { Role } from '@prisma/client'
+import { EvaluationKind, Role } from '@prisma/client'
 import { withApiContext } from '@/middleware/withApiContext'
 import {
   withAuthorization,
@@ -41,26 +41,22 @@ import { selectForProfessorExport } from '@/core/evaluation/export/engine/select
 
 // @ts-ignore
 import mainTemplate from '@/core/evaluation/export/templates/main.hbs'
+// @ts-ignore
+import metaMainTemplate from '@/core/evaluation/export/templates/metaMain.hbs'
 import muiTheme from '@/core/evaluation/muiTheme.json'
 
 const OUTPUT_FORMAT = 'pdf' as 'html' | 'pdf'
 
-// ----------------------------------------------------------
-
-const get = async (
-  req: NextApiRequest,
-  res: NextApiResponse,
-  ctx: IApiContext,
+/**
+ * Template context of the export of one evaluation: its questions with
+ * solutions and, unless purged, the submissions of its students. Null when
+ * the evaluation does not exist.
+ */
+const buildEvaluationContext = async (
+  prisma: IApiContext['prisma'],
+  evaluationId: string,
+  groupScope: string,
 ) => {
-  const { prisma } = ctx
-  const { evaluationId, groupScope } = req.query
-
-  if (typeof evaluationId !== 'string')
-    return res.status(400).json({ message: 'Invalid evaluationId' })
-
-  if (typeof groupScope !== 'string')
-    return res.status(400).json({ message: 'Invalid groupScope' })
-
   // Load evaluation skeleton
   const evaluation = await prisma.evaluation.findUnique({
     where: { id: evaluationId },
@@ -71,8 +67,7 @@ const get = async (
     },
   })
 
-  if (!evaluation)
-    return res.status(404).json({ message: 'evaluation not found' })
+  if (!evaluation) return null
 
   const includeStudentSubmissions = !evaluation.purgedAt
 
@@ -124,7 +119,7 @@ const get = async (
   }
 
   // Template context
-  const context = {
+  return {
     includeConditionsPage: !!evaluation.conditions,
     includeSectionTwo: false,
     includeStudentSubmissions,
@@ -135,10 +130,90 @@ const get = async (
     studentsWithQuestionsAndAnswers,
     muiTheme,
   }
+}
+
+// ----------------------------------------------------------
+
+const get = async (
+  req: NextApiRequest,
+  res: NextApiResponse,
+  ctx: IApiContext,
+) => {
+  const { prisma } = ctx
+  const { evaluationId, groupScope } = req.query
+
+  if (typeof evaluationId !== 'string')
+    return res.status(400).json({ message: 'Invalid evaluationId' })
+
+  if (typeof groupScope !== 'string')
+    return res.status(400).json({ message: 'Invalid groupScope' })
+
+  const meta = await prisma.evaluation.findUnique({
+    where: { id: evaluationId },
+    select: {
+      id: true,
+      kind: true,
+      label: true,
+      conditions: true,
+      group: { select: { label: true } },
+    },
+  })
+
+  if (!meta) return res.status(404).json({ message: 'evaluation not found' })
+
+  let template = mainTemplate
+  let context: Record<string, unknown> | null
+
+  if (meta.kind === EvaluationKind.META) {
+    // A meta-evaluation is exported with the export of each of its teams
+    const teams = await prisma.evaluation.findMany({
+      where: { parentEvaluationId: evaluationId, kind: EvaluationKind.TEAM },
+      select: { id: true, label: true, teamDomain: true },
+      orderBy: { label: 'asc' },
+    })
+
+    const teamContexts = []
+    for (const team of teams) {
+      const teamContext = await buildEvaluationContext(
+        prisma,
+        team.id,
+        groupScope,
+      )
+      if (!teamContext) continue
+      teamContexts.push({
+        ...teamContext,
+        // the conditions are shared, they open the export once
+        includeConditionsPage: false,
+        evaluation: {
+          ...teamContext.evaluation,
+          label: [meta.label, team.label, team.teamDomain]
+            .filter(Boolean)
+            .join(' — '),
+        },
+      })
+    }
+
+    template = metaMainTemplate
+    context = {
+      evaluation: meta,
+      teams: teamContexts,
+      studentsCount: teamContexts.reduce(
+        (sum, teamContext) => sum + teamContext.studentsCount,
+        0,
+      ),
+      includeConditionsPage: !!meta.conditions,
+      conditions: meta.conditions,
+      muiTheme,
+    }
+  } else {
+    context = await buildEvaluationContext(prisma, evaluationId, groupScope)
+  }
+
+  if (!context) return res.status(404).json({ message: 'evaluation not found' })
 
   // Render HTML
   const hbs = loadHandlebars()
-  let html = hbs.compile(mainTemplate)(context)
+  let html = hbs.compile(template)(context)
 
   if (OUTPUT_FORMAT === 'pdf') {
     html = await inlineAssetImagesInHtml(html)
@@ -151,14 +226,14 @@ const get = async (
 
   // Generate PDF
   try {
-    const headerText = `${evaluation.group.label} – Solutions`
+    const headerText = `${meta.group.label} – Solutions`
     const pdf = await generatePDF(html, headerText)
 
     res.status(200)
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="evaluation_${evaluation.id}.pdf"`,
+      `attachment; filename="evaluation_${meta.id}.pdf"`,
     )
     res.end(Buffer.isBuffer(pdf) ? pdf : Buffer.from(pdf))
   } catch (err) {

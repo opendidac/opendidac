@@ -42,6 +42,7 @@ import StatusDisplay from '@/components/feedback/StatusDisplay'
 import Image from 'next/image'
 import { getStudentEntryLink } from '@/core/utils'
 import Link from 'next/link'
+import { overallCompletion } from '@/core/evaluation/metaOverview'
 
 const EvaluationSideMenu = ({
   groupScope,
@@ -51,6 +52,7 @@ const EvaluationSideMenu = ({
   progress,
   results,
   teams,
+  teamsOverview,
   currentPhase,
   active,
   setActive,
@@ -61,6 +63,7 @@ const EvaluationSideMenu = ({
   // and join link from its meta-evaluation.
   const isMeta = evaluation.kind === EvaluationKind.META
   const isTeam = evaluation.kind === EvaluationKind.TEAM
+  const metaCompletion = overallCompletion(teamsOverview ?? [])
   const registeredCount = isMeta
     ? (teams ?? []).reduce((sum, team) => sum + team.participantCount, 0)
     : attendance?.registered?.length || 0
@@ -231,7 +234,7 @@ const EvaluationSideMenu = ({
               Purged
             </Typography>
           ) : isMeta ? (
-            'per team'
+            `${metaCompletion.submitted}% submitted`
           ) : (
             <>
               <Link
@@ -282,7 +285,7 @@ const EvaluationSideMenu = ({
               Purged
             </Typography>
           ) : isMeta ? (
-            'per team'
+            `${metaCompletion.graded}%`
           ) : (
             `${overallGrading(results)}%`
           )

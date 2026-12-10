@@ -40,6 +40,7 @@ import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import OpenInNewIcon from '@mui/icons-material/OpenInNew'
+import GradingIcon from '@mui/icons-material/Grading'
 import { useSnackbar } from '@/context/SnackbarContext'
 import DialogFeedback from '@/components/feedback/DialogFeedback'
 import EvaluationTitleBar from '../evaluation/layout/EvaluationTitleBar'
@@ -58,6 +59,7 @@ const MetaEvaluationTeams = ({
   evaluation,
   teamsApi,
   deniedStudents = [],
+  overview,
   title = 'Teams',
   action,
 }) => {
@@ -98,6 +100,17 @@ const MetaEvaluationTeams = ({
   }
 
   const memberCount = teams.reduce((sum, team) => sum + team.members.length, 0)
+
+  // progress and grading of each team, once the meta-evaluation started
+  const overviewByTeam = new Map(
+    (overview ?? []).map((team) => [team.id, team]),
+  )
+  const showFollowUp = Boolean(overview)
+  const isGrading = phaseGreaterThan(
+    evaluation.phase,
+    EvaluationPhase.IN_PROGRESS,
+  )
+  const columnCount = showFollowUp ? 8 : 6
 
   return (
     <Stack flex={1} px={1} spacing={2}>
@@ -145,13 +158,19 @@ const MetaEvaluationTeams = ({
             <TableCell>Members</TableCell>
             <TableCell align="right">Questions</TableCell>
             <TableCell align="right">Registered</TableCell>
+            {showFollowUp && (
+              <>
+                <TableCell align="right">Submitted</TableCell>
+                <TableCell align="right">Graded</TableCell>
+              </>
+            )}
             <TableCell align="right">Actions</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
           {teams.length === 0 && (
             <TableRow>
-              <TableCell colSpan={6}>
+              <TableCell colSpan={columnCount}>
                 <Typography variant="body2" color="text.secondary">
                   No team yet.
                 </Typography>
@@ -199,6 +218,9 @@ const MetaEvaluationTeams = ({
               <TableCell align="right">
                 {team.participantCount} / {team.members.length}
               </TableCell>
+              {showFollowUp && (
+                <TeamFollowUpCells overview={overviewByTeam.get(team.id)} />
+              )}
               <TableCell align="right">
                 <Stack direction="row" justifyContent="flex-end">
                   <Tooltip title={`Open ${team.label}`}>
@@ -211,6 +233,18 @@ const MetaEvaluationTeams = ({
                       <OpenInNewIcon fontSize="small" />
                     </IconButton>
                   </Tooltip>
+                  {isGrading && (
+                    <Tooltip title={`Grade ${team.label}`}>
+                      <IconButton
+                        component={Link}
+                        href={`/${groupScope}/evaluations/${team.id}/grading/1`}
+                        aria-label={`Grade ${team.label}`}
+                        size="small"
+                      >
+                        <GradingIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   <Tooltip title={`Edit ${team.label}`}>
                     <IconButton
                       aria-label={`Edit ${team.label}`}
@@ -296,6 +330,43 @@ const MetaEvaluationTeams = ({
         onConfirm={handleDeleteTeam}
       />
     </Stack>
+  )
+}
+
+const percent = (part, total) =>
+  total > 0 ? `${Math.round((part / total) * 100)}%` : '—'
+
+/**
+ * Answers submitted by the team, and answers graded with the success rate of
+ * the graded ones.
+ */
+const TeamFollowUpCells = ({ overview }) => {
+  if (!overview) {
+    return (
+      <>
+        <TableCell align="right">—</TableCell>
+        <TableCell align="right">—</TableCell>
+      </>
+    )
+  }
+  const { answers, grading, finishedCount, participantCount } = overview
+  return (
+    <>
+      <TableCell align="right">
+        <Tooltip
+          title={`${answers.submitted} of ${answers.total} answers submitted, ${finishedCount} of ${participantCount} students finished`}
+        >
+          <span>{percent(answers.submitted, answers.total)}</span>
+        </Tooltip>
+      </TableCell>
+      <TableCell align="right">
+        <Tooltip
+          title={`${grading.signed} of ${grading.total} answers graded, success rate ${percent(grading.awardedPoints, grading.maxPointsSigned)}`}
+        >
+          <span>{percent(grading.signed, grading.total)}</span>
+        </Tooltip>
+      </TableCell>
+    </>
   )
 }
 

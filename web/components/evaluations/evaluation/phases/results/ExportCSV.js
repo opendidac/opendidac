@@ -18,20 +18,7 @@ import { getObtainedPoints } from '@/components/evaluations/analytics/stats'
 import { Button } from '@mui/material'
 import Image from 'next/image'
 import { useCallback } from 'react'
-
-// Semicolon-separated, CRLF-terminated, all cells quoted: opens correctly
-// on double-click in European-locale Excel (which expects ';' as the list
-// separator) without coercing dot-decimal points like 1.33 into 133.
-const COLUMN_SEPARATOR = ';'
-const LINE_SEPARATOR = '\r\n'
-
-// Quote every cell and escape embedded quotes (RFC 4180).
-const cell = (value) => `"${String(value).replace(/"/g, '""')}"`
-
-// Numeric cells use a comma decimal separator: with a dot, French-locale
-// Excel reads 22.5 as the date "22 mai" and 1.33 as garbage.
-const numberCell = (value) =>
-  cell(typeof value === 'number' ? String(value).replace('.', ',') : value)
+import { cell, downloadCsv, numberCell, resultsFileName, toCsv } from './csv'
 
 const ExportCSV = ({ evaluation, results, attendance }) => {
   const exportAsCSV = useCallback(() => {
@@ -46,7 +33,7 @@ const ExportCSV = ({ evaluation, results, attendance }) => {
       ...results.map((jstq) => `Q${jstq.order + 1}`),
     ]
 
-    const lines = [header.map(cell).join(COLUMN_SEPARATOR)]
+    const rows = [header.map(cell)]
 
     participants.forEach((participant) => {
       const obtainedPoints = getObtainedPoints(results, participant)
@@ -73,25 +60,10 @@ const ExportCSV = ({ evaluation, results, attendance }) => {
         }),
       ]
 
-      lines.push(row.join(COLUMN_SEPARATOR))
+      rows.push(row)
     })
 
-    // BOM: without it Excel decodes the file as ANSI and breaks accents.
-    const csv = '\uFEFF' + lines.join(LINE_SEPARATOR) + LINE_SEPARATOR
-
-    let blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    let url = URL.createObjectURL(blob)
-    let link = document.createElement('a')
-
-    link.setAttribute('href', url)
-
-    let sessionLabel = evaluation.label.replace(/ /g, '_').toLowerCase()
-
-    link.setAttribute(
-      'download',
-      `evaluation-${evaluation.id}-${sessionLabel}-results.csv`,
-    )
-    link.click()
+    downloadCsv(resultsFileName(evaluation), toCsv(rows))
   }, [evaluation, results, attendance])
 
   return (

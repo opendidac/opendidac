@@ -45,6 +45,8 @@ import {
 import MetaEvaluationTeams from '../meta/MetaEvaluationTeams'
 import TeamPhaseNotice from '../meta/TeamPhaseNotice'
 import useMetaTeams from '../meta/useMetaTeams'
+import ExportMetaCSV from '../meta/ExportMetaCSV'
+import ExportPdfButton from '../evaluation/phases/results/ExportPdfButton'
 
 const STUDENTS_ATTENDANCE_PULL_INTERVAL = 1000
 const STUDENTS_PROGRESS_PULL_INTERVAL = 5000
@@ -114,6 +116,17 @@ const EvaluationPage = () => {
         ? TEAMS_PULL_INTERVAL
         : 0,
   })
+
+  const shouldFetchTeamsOverview =
+    isMeta && phaseGT(evaluation.phase, EvaluationPhase.REGISTRATION)
+
+  const { data: teamsOverview } = useSWR(
+    shouldFetchTeamsOverview
+      ? `/api/${groupScope}/evaluations/${evaluationId}/teams/overview`
+      : null,
+    fetcher,
+    { refreshInterval: TEAMS_PULL_INTERVAL },
+  )
 
   const handleAdjustDuration = useAdjustDuration(groupScope, evaluationId, () =>
     mutate(),
@@ -225,7 +238,7 @@ const EvaluationPage = () => {
 
   const renderMetaPanel = (
     title,
-    { withJoinLink = false, extra = null } = {},
+    { withJoinLink = false, extra = null, actions = null } = {},
   ) => (
     <Stack spacing={2} flex={1}>
       {extra}
@@ -234,17 +247,21 @@ const EvaluationPage = () => {
         evaluation={evaluation}
         teamsApi={teamsApi}
         deniedStudents={attendance?.denied ?? []}
+        overview={teamsOverview}
         title={title}
         action={
-          withJoinLink && (
-            <JoinClipboard
-              groupScope={groupScope}
-              evaluationId={evaluation.id}
-              desktopAppRequired={evaluation.desktopAppRequired || false}
-              pin={evaluation.pin}
-              onPinUpdated={() => mutate()}
-            />
-          )
+          <>
+            {actions}
+            {withJoinLink && (
+              <JoinClipboard
+                groupScope={groupScope}
+                evaluationId={evaluation.id}
+                desktopAppRequired={evaluation.desktopAppRequired || false}
+                pin={evaluation.pin}
+                onPinUpdated={() => mutate()}
+              />
+            )}
+          </>
         }
       />
     </Stack>
@@ -305,6 +322,7 @@ const EvaluationPage = () => {
                           progress={progress}
                           results={results}
                           teams={teamsApi.teams}
+                          teamsOverview={teamsOverview}
                           currentPhase={evaluation.phase}
                           active={activeMenu}
                           setActive={(menu) => setActiveMenu(menu)}
@@ -369,7 +387,20 @@ const EvaluationPage = () => {
 
                       {isMeta &&
                         activeMenu === 'results' &&
-                        renderMetaPanel('Results & Feedback')}
+                        renderMetaPanel('Results & Feedback', {
+                          actions: (
+                            <>
+                              <ExportMetaCSV
+                                evaluation={evaluation}
+                                overview={teamsOverview}
+                              />
+                              <ExportPdfButton
+                                groupScope={groupScope}
+                                evaluationId={evaluation.id}
+                              />
+                            </>
+                          ),
+                        })}
 
                       {!isMeta && activeMenu === 'composition' && (
                         <EvaluationComposition
