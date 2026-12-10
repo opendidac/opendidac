@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { EvaluationKind } from '@prisma/client'
 import { useSnackbar } from '@/context/SnackbarContext'
 import { Alert, IconButton, TextField, Typography } from '@mui/material'
 import { Stack } from '@mui/system'
@@ -119,6 +120,7 @@ const EvaluationSettings = ({ groupScope, evaluation, onSettingsChanged }) => {
 
       <SecuritySettings
         evaluation={evaluation}
+        hideAccessMode={evaluation.kind === EvaluationKind.META}
         onChange={({
           accessMode,
           accessList,

@@ -76,6 +76,10 @@ const get = async (req, res, ctx) => {
         },
       },
       students: true,
+      // students of a meta-evaluation are registered in its teams
+      teamEvaluations: {
+        select: { _count: { select: { students: true } } },
+      },
     },
     orderBy: {
       updatedAt: 'desc',

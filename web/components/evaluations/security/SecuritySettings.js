@@ -21,7 +21,7 @@ import UserHelpPopper from '@/components/feedback/UserHelpPopper'
 import SettingsIPRestriction from '../evaluation/phases/settings/SettingsIPRestriction'
 import SettingsAccessMode from '../evaluation/phases/settings/SettingsAccessMode'
 
-const SecuritySettings = ({ evaluation, onChange }) => {
+const SecuritySettings = ({ evaluation, onChange, hideAccessMode = false }) => {
   const [desktopAppRequired, setDesktopAppRequired] = useState(
     evaluation.desktopAppRequired || false,
   )
@@ -38,13 +38,22 @@ const SecuritySettings = ({ evaluation, onChange }) => {
   return (
     <>
       <Typography variant="h5">Security Settings</Typography>
-      <SettingsAccessMode
-        accessMode={evaluation.accessMode}
-        accessList={evaluation.accessList}
-        onChange={(accessMode, accessList) => {
-          onChange({ accessMode, accessList })
-        }}
-      />
+      {hideAccessMode ? (
+        <Alert severity="info">
+          <Typography variant="body2">
+            Access is restricted to the members of the teams. Students in no
+            team are listed with the teams, where you can add them to one.
+          </Typography>
+        </Alert>
+      ) : (
+        <SettingsAccessMode
+          accessMode={evaluation.accessMode}
+          accessList={evaluation.accessList}
+          onChange={(accessMode, accessList) => {
+            onChange({ accessMode, accessList })
+          }}
+        />
+      )}
       <SettingsIPRestriction
         evaluation={evaluation}
         onChange={(ipRestrictions) => {

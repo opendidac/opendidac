@@ -38,6 +38,12 @@ const get = async (req, res, ctx) => {
       id: evaluationId,
     },
     include: {
+      parentEvaluation: {
+        select: {
+          id: true,
+          label: true,
+        },
+      },
       purgedBy: {
         select: {
           id: true,

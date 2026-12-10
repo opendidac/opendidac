@@ -22,10 +22,12 @@ import DialogFeedback from '@/components/feedback/DialogFeedback'
 import { useEffect, useState } from 'react'
 import CardSelector from '@/components/input/CardSelector'
 import {
+  EvaluationKind,
   QuestionSource,
   QuestionStatus,
   UserOnEvaluationAccessMode,
 } from '@prisma/client'
+import ToggleWithLabel from '@/components/input/ToggleWithLabel'
 import useSWR from 'swr'
 import { fetcher } from '@/core/utils'
 import UserHelpPopper from '@/components/feedback/UserHelpPopper'
@@ -83,6 +85,12 @@ const AddEvaluationDialog = ({ existingEvaluations, open, onClose }) => {
 
   const [templateEvaluation, setTemplateEvaluation] = useState(null)
   const [input, setInput] = useState('')
+  const [isMeta, setIsMeta] = useState(false)
+
+  // A start-over takes the kind of its template
+  const isFromExisting = preset === 'from_existing'
+  const kind =
+    !isFromExisting && isMeta ? EvaluationKind.META : EvaluationKind.STANDARD
 
   useEffect(() => {
     setTemplateEvaluation(null)
@@ -98,6 +106,7 @@ const AddEvaluationDialog = ({ existingEvaluations, open, onClose }) => {
       body: JSON.stringify({
         preset: Presets.find((p) => p.value === preset),
         templateEvaluation: templateEvaluation,
+        kind,
       }),
     }).then((res) => {
       res.json().then((data) => {
@@ -153,6 +162,37 @@ const AddEvaluationDialog = ({ existingEvaluations, open, onClose }) => {
             onSelect={handleChange}
           />
 
+          {!isFromExisting && (
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <ToggleWithLabel
+                label="Meta-evaluation: a set of questions per student team"
+                checked={isMeta}
+                onChange={(e) => setIsMeta(e.target.checked)}
+              />
+              <UserHelpPopper
+                ariaLabel="Meta-evaluation information"
+                title="Meta-evaluation"
+              >
+                <Stack spacing={1} sx={{ maxWidth: 520 }}>
+                  <Typography variant="body2">
+                    A meta-evaluation runs <b>one evaluation per team</b> of
+                    students, at the same time and with the same settings.
+                  </Typography>
+                  <Typography variant="body2">
+                    Each team gets the questions of <b>its own domain</b>, for
+                    instance to check the knowledge a team needs for its
+                    project. Teams of the same domain can share their
+                    composition.
+                  </Typography>
+                  <Typography variant="body2">
+                    Students join with the link or PIN of the meta-evaluation
+                    and are sent to their team.
+                  </Typography>
+                </Stack>
+              </UserHelpPopper>
+            </Stack>
+          )}
+
           {preset === 'from_existing' && (
             <Autocomplete
               id="evaluation-id"
@@ -182,7 +222,10 @@ const AddEvaluationDialog = ({ existingEvaluations, open, onClose }) => {
             ) : (
               <Typography variant="h6">Selected evaluation details</Typography>
             )}
-            <PresetSummary preset={getPresetSettings(preset)} />
+            <PresetSummary
+              preset={getPresetSettings(preset)}
+              isMeta={kind === EvaluationKind.META}
+            />
 
             {templateEvaluation && (
               <EvaluationSummary
@@ -210,6 +253,15 @@ const EvaluationSummary = ({ groupScope, evaluationId }) => {
 
   // Check if evaluation exists
   if (!evaluation) return null
+
+  if (evaluation.kind === EvaluationKind.META) {
+    return (
+      <Typography variant="body2">
+        This meta-evaluation and its teams, with their members and compositions,
+        will be copied.
+      </Typography>
+    )
+  }
 
   const hasQuestions = Boolean(composition?.length)
 
@@ -292,7 +344,7 @@ const handleAccessAfterGrading = (preset) => {
   }
 }
 
-const PresetSummary = ({ preset }) => {
+const PresetSummary = ({ preset, isMeta }) => {
   return (
     preset && (
       <>
@@ -353,7 +405,11 @@ const PresetSummary = ({ preset }) => {
           </Typography>
         </Stack>
         <Stack direction="row" justifyContent="space-between">
-          {preset.restrictAccess ? (
+          {isMeta ? (
+            <Typography variant="body2">
+              Access <b>is</b> restricted to the members of the teams
+            </Typography>
+          ) : preset.restrictAccess ? (
             <Typography variant="body2">
               Access <b>is</b> restricted to the evaluation
             </Typography>

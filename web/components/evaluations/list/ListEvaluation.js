@@ -17,8 +17,12 @@
 import React, { useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { EvaluationPhase, EvaluationStatus } from '@prisma/client'
-import { Box, Button, IconButton, Stack, Tooltip } from '@mui/material'
+import {
+  EvaluationKind,
+  EvaluationPhase,
+  EvaluationStatus,
+} from '@prisma/client'
+import { Box, Button, Chip, IconButton, Stack, Tooltip } from '@mui/material'
 
 import { getStudentEntryLink } from '@/core/utils'
 import DisplayPhase from '../DisplayPhase'
@@ -50,7 +54,19 @@ const ListEvaluation = ({ groupScope, evaluations, onStart, onDelete }) => {
             {
               label: 'Label',
               column: { flexGrow: 1 },
-              renderCell: (row) => row.label,
+              renderCell: (row) =>
+                row.kind === EvaluationKind.META ? (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <span>{row.label}</span>
+                    <Chip
+                      size="small"
+                      color="info"
+                      label={`Meta · ${row._count?.teamEvaluations ?? 0} teams`}
+                    />
+                  </Stack>
+                ) : (
+                  row.label
+                ),
             },
             {
               label: 'Archival',
@@ -93,12 +109,21 @@ const ListEvaluation = ({ groupScope, evaluations, onStart, onDelete }) => {
             {
               label: 'Questions',
               column: { width: '80px' },
-              renderCell: (row) => row._count?.evaluationToQuestions || 'N/A',
+              renderCell: (row) =>
+                row.kind === EvaluationKind.META
+                  ? 'per team'
+                  : row._count?.evaluationToQuestions || 'N/A',
             },
             {
               label: 'Students',
               column: { width: '80px' },
-              renderCell: (row) => row.students.length,
+              renderCell: (row) =>
+                row.kind === EvaluationKind.META
+                  ? (row.teamEvaluations ?? []).reduce(
+                      (sum, team) => sum + team._count.students,
+                      0,
+                    )
+                  : row.students.length,
             },
           ],
         }}
@@ -150,25 +175,27 @@ const ListEvaluation = ({ groupScope, evaluations, onStart, onDelete }) => {
                       </IconButton>
                     </Tooltip>
                   )}
-                <Link
-                  href={`/${groupScope}/evaluations/${evaluation.id}/analytics`}
-                  passHref
-                  key="analytics"
-                >
-                  <Tooltip title="Open Analytics Page">
-                    <IconButton
-                      component="span"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <Image
-                        alt="Analytics"
-                        src="/svg/icons/analytics.svg"
-                        width="18"
-                        height="18"
-                      />
-                    </IconButton>
-                  </Tooltip>
-                </Link>
+                {evaluation.kind !== EvaluationKind.META && (
+                  <Link
+                    href={`/${groupScope}/evaluations/${evaluation.id}/analytics`}
+                    passHref
+                    key="analytics"
+                  >
+                    <Tooltip title="Open Analytics Page">
+                      <IconButton
+                        component="span"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <Image
+                          alt="Analytics"
+                          src="/svg/icons/analytics.svg"
+                          width="18"
+                          height="18"
+                        />
+                      </IconButton>
+                    </Tooltip>
+                  </Link>
+                )}
                 {evaluation.status === EvaluationStatus.ACTIVE && (
                   <Tooltip title="Deactivate evaluation" key="deactivate">
                     <IconButton onClick={(ev) => onDelete(ev, evaluation)}>
