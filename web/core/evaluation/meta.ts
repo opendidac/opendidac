@@ -698,3 +698,54 @@ export const updateTeamsOf = (
     where: { parentEvaluationId: evaluationId, kind: EvaluationKind.TEAM },
     data,
   })
+
+/* --------------------------------------------------------------------------
+ * STUDENTS
+ * -------------------------------------------------------------------------- */
+
+/**
+ * The label a student sees: a team is shown under the label of its
+ * meta-evaluation, the team label and domain being for professors.
+ */
+export const studentFacingLabel = (evaluation: {
+  label: string | null
+  parentEvaluation?: { label: string | null } | null
+}): string | null => evaluation.parentEvaluation?.label ?? evaluation.label
+
+/**
+ * Finds the team evaluation a student joins through a meta-evaluation. A
+ * student in no team is recorded as denied on the meta-evaluation, where the
+ * professors see them and can add them to a team.
+ */
+export const findStudentTeamOrDeny = async (
+  db: Db,
+  metaEvaluationId: string,
+  studentEmail: string,
+): Promise<string | null> => {
+  const team = await resolveTeamForStudent(db, metaEvaluationId, studentEmail)
+  if (team) {
+    return team.id
+  }
+  await db.userOnEvaluationDeniedAccessAttempt.upsert({
+    where: {
+      userEmail_evaluationId: {
+        userEmail: studentEmail,
+        evaluationId: metaEvaluationId,
+      },
+    },
+    update: {},
+    create: { userEmail: studentEmail, evaluationId: metaEvaluationId },
+  })
+  return null
+}
+
+/**
+ * The answer sent to a student who reached a meta-evaluation without a team,
+ * the same as for a regular evaluation they are not in the access list of.
+ */
+export const NO_TEAM_RESPONSE = {
+  type: 'info',
+  id: 'access-list',
+  message:
+    'Your attempt to access this evaluation has been registered. Awaiting approval.',
+} as const

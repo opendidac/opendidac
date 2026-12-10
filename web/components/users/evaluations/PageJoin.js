@@ -77,6 +77,11 @@ const PageJoin = () => {
       // Success - redirect to appropriate phase
       setError(null)
       setIsRetrying(false)
+      if (data?.teamEvaluationId) {
+        // Meta-evaluation - join the evaluation of the student's team
+        await router.replace(`/users/evaluations/${data.teamEvaluationId}/join`)
+        return
+      }
       const phase = data?.evaluation.phase
       await studentPhaseRedirect(evaluationId, phase, router)
     } catch (err) {

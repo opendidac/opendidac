@@ -24,6 +24,7 @@ import {
   withStudentStatus,
 } from '@/middleware/withStudentEvaluation'
 import { EvaluationPhase, Role, UserOnEvaluationStatus } from '@prisma/client'
+import { studentFacingLabel } from '@/core/evaluation/meta'
 
 // The main endpoint for getting student status
 const get = async (req, res, ctx) => {
@@ -55,7 +56,7 @@ const get = async (req, res, ctx) => {
     evaluation: {
       id: evaluation.id,
       phase: evaluation.phase,
-      label: evaluation.label,
+      label: studentFacingLabel(evaluation),
       durationActive: evaluation.durationActive,
       startAt: evaluation.startAt,
       endAt: evaluation.endAt,

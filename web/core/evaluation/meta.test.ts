@@ -26,6 +26,7 @@ import {
   copyTeamComposition,
   createTeam,
   deleteTeam,
+  findStudentTeamOrDeny,
   findMembersInOtherTeams,
   findReadinessProblems,
   isCompositionEditable,
@@ -35,6 +36,7 @@ import {
   pickSharedSettings,
   propagateSharedSettings,
   resolveTeamForStudent,
+  studentFacingLabel,
   toApiError,
   updateTeam,
   updateTeamsOf,
@@ -95,6 +97,7 @@ const fakeDb = (overrides: Record<string, unknown> = {}) => {
     },
     userOnEvaluationDeniedAccessAttempt: {
       deleteMany: vi.fn(async () => ({ count: 0 })),
+      upsert: vi.fn(async () => ({})),
     },
     evaluationToQuestion: {
       findMany: vi.fn(async () => []),
@@ -493,6 +496,51 @@ describe('updateTeamsOf', () => {
     expect((db as any).evaluation.updateMany).toHaveBeenCalledWith({
       where: { parentEvaluationId: 'meta', kind: EvaluationKind.TEAM },
       data: { archivalPhase: 'ARCHIVED' },
+    })
+  })
+})
+
+describe('studentFacingLabel', () => {
+  it('shows a team under the label of its meta-evaluation', () => {
+    expect(
+      studentFacingLabel({
+        label: 'Team 3',
+        parentEvaluation: { label: 'PRG3 project check' },
+      }),
+    ).toBe('PRG3 project check')
+    expect(studentFacingLabel({ label: 'Exam', parentEvaluation: null })).toBe(
+      'Exam',
+    )
+  })
+})
+
+describe('findStudentTeamOrDeny', () => {
+  it('sends a student to their team', async () => {
+    const db = fakeDb()
+    await expect(
+      findStudentTeamOrDeny(db, 'meta', 'carol@heig-vd.ch'),
+    ).resolves.toBe('team-3')
+    expect(
+      (db as any).userOnEvaluationDeniedAccessAttempt.upsert,
+    ).not.toHaveBeenCalled()
+  })
+
+  it('records a student in no team as denied on the meta-evaluation', async () => {
+    const db = fakeDb()
+    await expect(
+      findStudentTeamOrDeny(db, 'meta', 'mallory@heig-vd.ch'),
+    ).resolves.toBeNull()
+    expect(
+      (db as any).userOnEvaluationDeniedAccessAttempt.upsert,
+    ).toHaveBeenCalledWith({
+      where: {
+        userEmail_evaluationId: {
+          userEmail: 'mallory@heig-vd.ch',
+          evaluationId: 'meta',
+        },
+      },
+      update: {},
+      create: { userEmail: 'mallory@heig-vd.ch', evaluationId: 'meta' },
     })
   })
 })

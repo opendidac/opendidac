@@ -39,6 +39,7 @@ import { selectForStudentExport } from '@/core/evaluation/export/engine/select'
 // @ts-ignore – template file
 import studentMainTemplate from '@/core/evaluation/export/templates/studentMain.hbs'
 import muiTheme from '@/core/evaluation/muiTheme.json'
+import { studentFacingLabel } from '@/core/evaluation/meta'
 
 const OUTPUT_FORMAT = 'pdf' as 'html' | 'pdf'
 
@@ -129,15 +130,24 @@ const get = async (
   }
 
   // Get small metadata for PDF header
-  const evaluationMeta = await prisma.evaluation.findUnique({
+  const evaluationRecord = await prisma.evaluation.findUnique({
     where: { id: evaluationId },
     select: {
       id: true,
       label: true,
       conditions: true,
       group: { select: { label: true } },
+      parentEvaluation: { select: { label: true } },
     },
   })
+
+  // a team is shown under the label of its meta-evaluation
+  const evaluationMeta = evaluationRecord && {
+    id: evaluationRecord.id,
+    label: studentFacingLabel(evaluationRecord),
+    conditions: evaluationRecord.conditions,
+    group: evaluationRecord.group,
+  }
 
   // Handlebars context
   const context = {

@@ -60,6 +60,10 @@ export const evaluationContextSelect = {
   purgedAt: true,
   archivedAt: true,
   archivalPhase: true,
+  // meta-evaluations: a student joins the team they belong to, and sees the
+  // label of the meta-evaluation rather than the one of their team
+  kind: true,
+  parentEvaluation: { select: { label: true } },
 } as const
 
 /**

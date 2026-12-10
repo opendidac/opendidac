@@ -25,6 +25,7 @@ import {
   QuestionType,
   StudentPermission,
   CodeQuestionType,
+  EvaluationKind,
   Prisma,
   PrismaClient,
 } from '@prisma/client'
@@ -36,6 +37,7 @@ import {
   SELECT_TYPE_SPECIFIC,
   SELECT_OFFICIAL_ANSWERS,
 } from '@/core/question/select'
+import { NO_TEAM_RESPONSE, findStudentTeamOrDeny } from '@/core/evaluation/meta'
 
 /**
  * Select clause for student joining evaluation.
@@ -77,6 +79,21 @@ const post = async (
   }
 
   const studentEmail = user.email
+
+  if (evaluation.kind === EvaluationKind.META) {
+    // nobody joins a meta-evaluation itself: the student joins their team
+    const teamEvaluationId = await findStudentTeamOrDeny(
+      prisma,
+      evaluationId,
+      studentEmail,
+    )
+    if (!teamEvaluationId) {
+      res.status(401).json(NO_TEAM_RESPONSE)
+      return
+    }
+    res.status(200).json({ teamEvaluationId })
+    return
+  }
 
   if (!isJoinable(evaluation.phase)) {
     // useRestrictions checks if the evaluation phase is after composition phase
