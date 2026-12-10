@@ -72,6 +72,8 @@ export type MetaEvaluationErrorCode =
   | 'MEMBER_ALREADY_JOINED'
   | 'TEAM_HAS_PARTICIPANTS'
   | 'COMPOSITION_LOCKED'
+  | 'TEAMS_LOCKED'
+  | 'MEMBERS_LOCKED'
 
 const HTTP_STATUS: Record<MetaEvaluationErrorCode, number> = {
   NOT_FOUND: 404,
@@ -83,6 +85,8 @@ const HTTP_STATUS: Record<MetaEvaluationErrorCode, number> = {
   MEMBER_ALREADY_JOINED: 409,
   TEAM_HAS_PARTICIPANTS: 409,
   COMPOSITION_LOCKED: 409,
+  TEAMS_LOCKED: 409,
+  MEMBERS_LOCKED: 409,
 }
 
 /**
@@ -218,6 +222,32 @@ export const pickSharedSettings = (
 export const isCompositionEditable = (phase: EvaluationPhase): boolean =>
   !phaseGT(phase, EvaluationPhase.COMPOSITION)
 
+/**
+ * Members can change until the end of the in-progress phase, as the access
+ * list of a regular evaluation, so that a forgotten student can be added
+ * while the others answer.
+ */
+export const areMembersEditable = (phase: EvaluationPhase): boolean =>
+  !phaseGT(phase, EvaluationPhase.IN_PROGRESS)
+
+/**
+ * Turns a meta-evaluation error into the answer of an API route. Other errors
+ * are left to the caller.
+ */
+export const toApiError = (
+  error: unknown,
+): { status: number; body: Record<string, unknown> } | null =>
+  error instanceof MetaEvaluationError
+    ? {
+        status: error.status,
+        body: {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+        },
+      }
+    : null
+
 export interface TeamReadiness {
   label: string
   memberCount: number
@@ -308,6 +338,19 @@ const getTeam = async (db: Db, metaEvaluationId: string, teamId: string) => {
     throw new MetaEvaluationError('NOT_FOUND', 'Team not found')
   }
   return team
+}
+
+/**
+ * Teams are added or removed while the compositions can still change: a team
+ * added later would have no question.
+ */
+const assertTeamsEditable = (phase: EvaluationPhase) => {
+  if (!isCompositionEditable(phase)) {
+    throw new MetaEvaluationError(
+      'TEAMS_LOCKED',
+      'Teams can no longer be added or removed',
+    )
+  }
 }
 
 const getOtherTeamsMembership = async (
@@ -409,6 +452,7 @@ export const createTeam = async (
   input: TeamInput,
 ) => {
   const meta = await getMetaEvaluation(db, metaEvaluationId)
+  assertTeamsEditable(meta.phase)
   const label = normalizeTeamLabel(input.label)
   const members = normalizeMembers(input.members ?? [])
 
@@ -444,7 +488,7 @@ export const updateTeam = async (
   teamId: string,
   input: TeamInput,
 ) => {
-  await getMetaEvaluation(db, metaEvaluationId)
+  const meta = await getMetaEvaluation(db, metaEvaluationId)
   const team = await getTeam(db, metaEvaluationId, teamId)
 
   const data: Prisma.EvaluationUncheckedUpdateInput = {}
@@ -460,6 +504,12 @@ export const updateTeam = async (
   }
 
   if (input.members !== undefined) {
+    if (!areMembersEditable(meta.phase)) {
+      throw new MetaEvaluationError(
+        'MEMBERS_LOCKED',
+        'The members of the teams can no longer change',
+      )
+    }
     const members = normalizeMembers(input.members)
     await assertMembersFree(db, metaEvaluationId, members, teamId)
 
@@ -523,7 +573,8 @@ export const deleteTeam = async (
   metaEvaluationId: string,
   teamId: string,
 ) => {
-  await getMetaEvaluation(db, metaEvaluationId)
+  const meta = await getMetaEvaluation(db, metaEvaluationId)
+  assertTeamsEditable(meta.phase)
   await getTeam(db, metaEvaluationId, teamId)
 
   const participantCount = await db.userOnEvaluation.count({

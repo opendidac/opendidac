@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import { Role, EvaluationPhase } from '@prisma/client'
+import { Role, EvaluationPhase, EvaluationKind } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 import { withEvaluationUpdate } from '@/middleware/withUpdate'
 import { withEvaluation } from '@/middleware/withEvaluation'
@@ -134,7 +135,10 @@ const del = async (req, res, ctx) => {
 export default withApiContext({
   PUT: withGroupScope(
     withAuthorization(
-      withEvaluation(withPurgeGuard(withEvaluationUpdate(put))),
+      withEvaluationKind(
+        withEvaluation(withPurgeGuard(withEvaluationUpdate(put))),
+        [EvaluationKind.STANDARD, EvaluationKind.TEAM],
+      ),
       {
         roles: [Role.PROFESSOR],
       },
@@ -142,7 +146,10 @@ export default withApiContext({
   ),
   DELETE: withGroupScope(
     withAuthorization(
-      withEvaluation(withPurgeGuard(withEvaluationUpdate(del))),
+      withEvaluationKind(
+        withEvaluation(withPurgeGuard(withEvaluationUpdate(del))),
+        [EvaluationKind.STANDARD, EvaluationKind.TEAM],
+      ),
       {
         roles: [Role.PROFESSOR],
       },

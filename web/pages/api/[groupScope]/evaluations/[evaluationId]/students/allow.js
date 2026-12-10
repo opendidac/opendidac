@@ -18,11 +18,13 @@ import {
   EvaluationPhase,
   Role,
   UserOnEvaluationAccessMode,
+  EvaluationKind,
 } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 import { phaseGT } from '@/core/phase'
 
@@ -108,5 +110,9 @@ const post = async (req, res, ctx) => {
 }
 
 export default withApiContext({
-  POST: withGroupScope(withAuthorization(post, { roles: [Role.PROFESSOR] })),
+  POST: withGroupScope(
+    withAuthorization(withEvaluationKind(post, [EvaluationKind.STANDARD]), {
+      roles: [Role.PROFESSOR],
+    }),
+  ),
 })

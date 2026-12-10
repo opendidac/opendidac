@@ -22,6 +22,7 @@ import {
 } from '@prisma/client'
 import {
   MetaEvaluationError,
+  areMembersEditable,
   copyTeamComposition,
   createTeam,
   deleteTeam,
@@ -34,6 +35,7 @@ import {
   pickSharedSettings,
   propagateSharedSettings,
   resolveTeamForStudent,
+  toApiError,
   updateTeam,
 } from './meta'
 
@@ -196,6 +198,28 @@ describe('isCompositionEditable', () => {
   })
 })
 
+describe('areMembersEditable', () => {
+  it('lets members change until the end of the in-progress phase', () => {
+    expect(areMembersEditable(EvaluationPhase.IN_PROGRESS)).toBe(true)
+    expect(areMembersEditable(EvaluationPhase.GRADING)).toBe(false)
+  })
+})
+
+describe('toApiError', () => {
+  it('answers with the status, code and details of the rule', () => {
+    expect(
+      toApiError(new MetaEvaluationError('INVALID_EMAILS', 'Invalid', ['bob'])),
+    ).toEqual({
+      status: 400,
+      body: { code: 'INVALID_EMAILS', message: 'Invalid', details: ['bob'] },
+    })
+  })
+
+  it('leaves other errors to the caller', () => {
+    expect(toApiError(new Error('database down'))).toBeNull()
+  })
+})
+
 describe('findReadinessProblems', () => {
   it('needs at least one team', () => {
     expect(findReadinessProblems([])).toEqual([
@@ -264,6 +288,19 @@ describe('createTeam', () => {
     expect(error.code).toBe('DUPLICATE_LABEL')
   })
 
+  it('refuses a new team once the questions of the teams are copied', async () => {
+    const db = fakeDb({
+      evaluation: {
+        findUnique: vi.fn(async () => ({
+          ...META,
+          phase: EvaluationPhase.REGISTRATION,
+        })),
+      },
+    })
+    const error = await rejection(createTeam(db, 'meta', { label: 'Team 4' }))
+    expect(error.code).toBe('TEAMS_LOCKED')
+  })
+
   it('refuses an evaluation that is not a meta-evaluation', async () => {
     const db = fakeDb({
       evaluation: {
@@ -325,6 +362,28 @@ describe('updateTeam', () => {
       details: ['bob@heig-vd.ch'],
     })
     expect((db as any).evaluation.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('updateTeam once graded', () => {
+  it('keeps the members but lets the label and domain change', async () => {
+    const db = fakeDb({
+      evaluation: {
+        findUnique: vi.fn(async () => ({
+          ...META,
+          phase: EvaluationPhase.GRADING,
+        })),
+      },
+    })
+    const error = await rejection(
+      updateTeam(db, 'meta', 'team-1', { members: ['alice@heig-vd.ch'] }),
+    )
+    expect(error.code).toBe('MEMBERS_LOCKED')
+
+    await updateTeam(db, 'meta', 'team-1', { domain: 'Constraints' })
+    expect((db as any).evaluation.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { teamDomain: 'Constraints' } }),
+    )
   })
 })
 

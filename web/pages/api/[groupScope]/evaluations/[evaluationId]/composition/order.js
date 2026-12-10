@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import { Role } from '@prisma/client'
+import { Role, EvaluationKind } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 import { withEvaluationUpdate } from '@/middleware/withUpdate'
 
@@ -52,8 +53,14 @@ const put = async (req, res, ctx) => {
 
 export default withApiContext({
   PUT: withGroupScope(
-    withAuthorization(withEvaluationUpdate(put), {
-      roles: [Role.PROFESSOR],
-    }),
+    withAuthorization(
+      withEvaluationKind(withEvaluationUpdate(put), [
+        EvaluationKind.STANDARD,
+        EvaluationKind.TEAM,
+      ]),
+      {
+        roles: [Role.PROFESSOR],
+      },
+    ),
   ),
 })

@@ -15,13 +15,14 @@
  */
 
 import { NextApiRequest, NextApiResponse } from 'next'
-import { Role } from '@prisma/client'
+import { Role, EvaluationKind } from '@prisma/client'
 import { withApiContext } from '@/middleware/withApiContext'
 import type { IApiContext } from '@/core/types/api'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { regenerateEvaluationPin } from '@/core/evaluation/generatePin'
 
 /**
@@ -63,5 +64,10 @@ const post = async (
 }
 
 export default withApiContext({
-  POST: withGroupScope(withAuthorization(post, { roles: [Role.PROFESSOR] })),
+  POST: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(post, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
 })

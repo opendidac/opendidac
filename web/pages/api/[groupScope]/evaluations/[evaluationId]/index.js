@@ -19,11 +19,13 @@ import {
   UserOnEvaluationAccessMode,
   QuestionSource,
   EvaluationPhase,
+  EvaluationKind,
 } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 
 const get = async (req, res, ctx) => {
@@ -278,12 +280,22 @@ const del = async (req, res, ctx) => {
   const { groupScope, evaluationId } = req.query
 
   /*
-        get all the questions related to this evaluation
+        get all the questions related to this evaluation, and to its teams for a meta-evaluation
         It is not possible to cascade delete the questions because we passed bv and an intermediate relation
      */
+  const teams = await prisma.evaluation.findMany({
+    where: {
+      parentEvaluationId: evaluationId,
+      kind: EvaluationKind.TEAM,
+    },
+    select: { id: true },
+  })
+
   const jstqs = await prisma.evaluationToQuestion.findMany({
     where: {
-      evaluationId: evaluationId,
+      evaluationId: {
+        in: [evaluationId, ...teams.map((team) => team.id)],
+      },
     },
   })
 
@@ -316,6 +328,16 @@ const del = async (req, res, ctx) => {
 
 export default withApiContext({
   GET: withGroupScope(withAuthorization(get, { roles: [Role.PROFESSOR] })),
-  PATCH: withGroupScope(withAuthorization(patch, { roles: [Role.PROFESSOR] })),
-  DELETE: withGroupScope(withAuthorization(del, { roles: [Role.PROFESSOR] })),
+  PATCH: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(patch, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
+  DELETE: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(del, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
 })

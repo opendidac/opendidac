@@ -22,11 +22,13 @@ import {
   Role,
   Prisma,
   PrismaClient,
+  EvaluationKind,
 } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 import type { IApiContext } from '@/core/types/api'
 import { copyQuestion } from '@/core/question/copy'
@@ -232,5 +234,10 @@ export default withApiContext({
       roles: [Role.PROFESSOR, Role.STUDENT],
     }),
   ),
-  PATCH: withGroupScope(withAuthorization(patch, { roles: [Role.PROFESSOR] })),
+  PATCH: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(patch, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
 })
