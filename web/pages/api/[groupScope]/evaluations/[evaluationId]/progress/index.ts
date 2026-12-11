@@ -15,7 +15,7 @@
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { Role, Prisma } from '@prisma/client'
+import { EvaluationKind, Prisma, PrismaClient, Role } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
@@ -24,6 +24,8 @@ import { withApiContext } from '@/middleware/withApiContext'
 import type { IApiContext } from '@/core/types/api'
 import { withPurgeGuard } from '@/middleware/withPurged'
 import { withEvaluation } from '@/middleware/withEvaluation'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
+import { propagateSharedSettings } from '@/core/evaluation/meta'
 import {
   SELECT_BASE_WITH_PROFESSOR_INFO,
   SELECT_QUESTION_TAGS,
@@ -121,6 +123,7 @@ const patch = async (
   const current = await prisma.evaluation.findUnique({
     where: { id: evaluationId },
     select: {
+      kind: true,
       phase: true,
       durationActive: true,
       endAt: true,
@@ -153,10 +156,19 @@ const patch = async (
   const signedDelta = action === 'reduce' ? -deltaMs : deltaMs
   const newEndAt = new Date(new Date(current.endAt).getTime() + signedDelta)
 
-  const updated = await prisma.evaluation.update({
-    where: { id: evaluationId },
-    data: { endAt: newEndAt },
-  })
+  // the teams of a meta-evaluation end with it
+  const updated = await (prisma as PrismaClient).$transaction(
+    async (tx: Prisma.TransactionClient) => {
+      const evaluation = await tx.evaluation.update({
+        where: { id: evaluationId },
+        data: { endAt: newEndAt },
+      })
+      if (current.kind === EvaluationKind.META) {
+        await propagateSharedSettings(tx, evaluationId)
+      }
+      return evaluation
+    },
+  )
 
   res.status(200).json(updated)
 }
@@ -169,5 +181,10 @@ export default withApiContext({
       }),
     ),
   ),
-  PATCH: withGroupScope(withAuthorization(patch, { roles: [Role.PROFESSOR] })),
+  PATCH: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(patch, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
 })

@@ -39,9 +39,14 @@ const PageDispatch = () => {
 
   useEffect(() => {
     if (data && !dispatchError) {
-      const { evaluation, userOnEvaluation } = data
+      const { evaluation, userOnEvaluation, teamEvaluationId } = data
 
-      if (!userOnEvaluation) {
+      if (teamEvaluationId) {
+        // Meta-evaluation - continue in the evaluation of the student's team
+        ;(async () => {
+          await router.replace(`/users/evaluations/${teamEvaluationId}`)
+        })()
+      } else if (!userOnEvaluation) {
         // User is not on the evaluation - redirect to join
         // Let the join API handle all validation (phase, access list, etc.)
         ;(async () => {

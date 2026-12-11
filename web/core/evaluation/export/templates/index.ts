@@ -56,6 +56,8 @@ import questionWithSolution from './questionWithSolution.hbs'
 
 import sectionHeader from './sectionHeader.hbs'
 
+import evaluationBody from './evaluationBody.hbs'
+
 export const partials = {
   styles,
   studentMain,
@@ -78,4 +80,5 @@ export const partials = {
   studentAnswerGrading,
   questionWithSolution,
   sectionHeader,
+  evaluationBody,
 }

@@ -570,6 +570,12 @@ enum EvaluationStatus {
   INACTIVE
 }
 
+enum EvaluationKind {
+  STANDARD // Regular evaluation
+  META // Holds the shared settings and phase of one TEAM evaluation per student team
+  TEAM // Evaluation of one student team, child of a META evaluation
+}
+
 enum UserOnEvaluationAccessMode {
   LINK_ONLY // Everyone with the link can access
   LINK_AND_ACCESS_LIST // Access requires having the link and being in the access list
@@ -580,6 +586,7 @@ model Evaluation {
 
   label      String?
   conditions String?
+  kind       EvaluationKind   @default(STANDARD)
   status     EvaluationStatus @default(ACTIVE)
   phase      EvaluationPhase  @default(SETTINGS)
   createdAt  DateTime         @default(now())
@@ -631,6 +638,16 @@ model Evaluation {
   group                               Group                                 @relation(fields: [groupId], references: [id], onDelete: Cascade)
   groupId                             String
   userOnEvaluationDeniedAccessAttempt UserOnEvaluationDeniedAccessAttempt[]
+
+  // Meta-evaluation: a TEAM evaluation belongs to a META evaluation
+  parentEvaluationId String?
+  parentEvaluation   Evaluation?  @relation("MetaEvaluationTeams", fields: [parentEvaluationId], references: [id], onDelete: Cascade)
+  teamEvaluations    Evaluation[] @relation("MetaEvaluationTeams")
+
+  // Domain of the team's project, shown to professors only (TEAM evaluations)
+  teamDomain String?
+
+  @@unique([parentEvaluationId, label])
 }
 
 model Collection {

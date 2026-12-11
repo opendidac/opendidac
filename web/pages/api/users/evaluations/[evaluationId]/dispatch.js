@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Role, EvaluationPhase } from '@prisma/client'
+import { Role, EvaluationPhase, EvaluationKind } from '@prisma/client'
 import { withAuthorization } from '@/middleware/withAuthorization'
 import { withApiContext } from '@/middleware/withApiContext'
 
@@ -23,6 +23,11 @@ import { getUser } from '@/core/auth/auth'
 import { withRestrictions } from '@/middleware/withRestrictions'
 import { withEvaluation } from '@/middleware/withEvaluation'
 import { withPurgeGuard } from '@/middleware/withPurged'
+import {
+  NO_TEAM_RESPONSE,
+  findStudentTeamOrDeny,
+  studentFacingLabel,
+} from '@/core/evaluation/meta'
 
 /*
 fetch the informations necessary to decide where the users should be redirected
@@ -34,6 +39,29 @@ const get = async (req, res, ctx) => {
   const { evaluationId } = req.query
 
   const user = await getUser(req, res)
+
+  if (evaluation.kind === EvaluationKind.META) {
+    // the student is sent to the evaluation of their team
+    const teamEvaluationId = await findStudentTeamOrDeny(
+      prisma,
+      evaluationId,
+      user.email,
+    )
+    if (!teamEvaluationId) {
+      res.status(401).json(NO_TEAM_RESPONSE)
+      return
+    }
+    res.status(200).json({
+      evaluation: {
+        id: evaluation.id,
+        phase: evaluation.phase,
+        label: studentFacingLabel(evaluation),
+      },
+      userOnEvaluation: null,
+      teamEvaluationId,
+    })
+    return
+  }
 
   const userOnEvaluation = await prisma.userOnEvaluation.findFirst({
     where: {
@@ -59,7 +87,7 @@ const get = async (req, res, ctx) => {
       evaluation: {
         id: evaluation.id,
         phase: evaluation.phase,
-        label: evaluation.label,
+        label: studentFacingLabel(evaluation),
       },
       userOnEvaluation: null,
     })
@@ -70,7 +98,7 @@ const get = async (req, res, ctx) => {
   res.status(200).json({
     evaluation: {
       phase: evaluation.phase,
-      label: evaluation.label,
+      label: studentFacingLabel(evaluation),
     },
     userOnEvaluation: userOnEvaluation,
   })

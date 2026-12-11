@@ -17,75 +17,24 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import {
   EvaluationPhase,
-  QuestionSource,
-  QuestionUsageStatus,
   Role,
   Prisma,
   PrismaClient,
+  EvaluationKind,
 } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
 import type { IApiContext } from '@/core/types/api'
-import { copyQuestion } from '@/core/question/copy'
-import { SELECT_FOR_QUESTION_COPY } from '@/core/question/select'
+import { moveEvaluationToPhase } from '@/core/evaluation/phaseTransition'
+import { checkTeamsReadiness } from '@/core/evaluation/meta'
 
-// Compute duration delta in milliseconds from activation flag, hours and minutes
-function computeDurationDeltaMs(
-  durationActive: boolean | null,
-  durationHours: number | null,
-  durationMins: number | null,
-): number {
-  if (!durationActive) return 0
-  const hoursNum = Number(durationHours || 0)
-  const minsNum = Number(durationMins || 0)
-  const totalMs = (hoursNum * 60 + minsNum) * 60 * 1000
-  return totalMs > 0 ? totalMs : 0
-}
-
-const copyQuestionsForEvaluation = async (
-  prisma: PrismaClient,
-  evaluationId: string,
-) => {
-  const evaluationToQuestions = await prisma.evaluationToQuestion.findMany({
-    where: {
-      evaluationId: evaluationId,
-    },
-    include: {
-      question: {
-        select: {
-          ...SELECT_FOR_QUESTION_COPY,
-          groupId: true,
-        },
-      },
-    },
-  })
-
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    await tx.evaluationToQuestion.deleteMany({
-      where: { evaluationId: evaluationId },
-    })
-
-    for (const eToQ of evaluationToQuestions) {
-      const newQuestion = await copyQuestion(tx, eToQ.question.id, {
-        source: QuestionSource.EVAL,
-        prefix: '',
-      })
-      await tx.evaluationToQuestion.create({
-        data: {
-          points: eToQ.points,
-          gradingPoints: eToQ.gradingPoints,
-          order: eToQ.order,
-          title: eToQ.title,
-          evaluation: { connect: { id: evaluationId } },
-          question: { connect: { id: newQuestion.id } },
-        },
-      })
-    }
-  })
-}
+// Copying the questions of every team can take longer than the default
+// interactive transaction timeout
+const PHASE_TRANSITION_TIMEOUT_MS = 120_000
 
 type PatchBody = Pick<Prisma.EvaluationUpdateInput, 'phase'>
 
@@ -141,15 +90,14 @@ const patch = async (
     return
   }
 
+  if (!Object.values(EvaluationPhase).includes(nextPhase as EvaluationPhase)) {
+    res.status(400).json({ message: 'Invalid phase' })
+    return
+  }
+
   const currentEvaluation = await prisma.evaluation.findUnique({
     where: { id: evaluationId },
-    select: {
-      phase: true,
-      startAt: true,
-      durationActive: true,
-      durationHours: true,
-      durationMins: true,
-    },
+    select: { kind: true },
   })
 
   if (!currentEvaluation) {
@@ -157,71 +105,31 @@ const patch = async (
     return
   }
 
-  const data: Partial<Prisma.EvaluationUpdateInput> = { phase: nextPhase }
+  const isMeta = currentEvaluation.kind === EvaluationKind.META
 
-  if (nextPhase === EvaluationPhase.REGISTRATION) {
-    await copyQuestionsForEvaluation(prisma, evaluationId)
-  }
-
-  if (nextPhase === EvaluationPhase.IN_PROGRESS) {
-    data.startAt = new Date()
-
-    // Update usage status for source questions of EVAL questions in this evaluation
-    const sourceQuestionIds = await prisma.evaluationToQuestion
-      .findMany({
-        where: {
-          evaluationId: evaluationId,
-          question: {
-            source: QuestionSource.EVAL,
-            sourceQuestionId: { not: null },
-          },
-        },
-        select: {
-          question: { select: { sourceQuestionId: true } },
-        },
+  if (isMeta && nextPhase === EvaluationPhase.REGISTRATION) {
+    // the questions of the teams are copied when the registration opens
+    const problems = await checkTeamsReadiness(prisma, evaluationId)
+    if (problems.length > 0) {
+      res.status(409).json({
+        code: 'TEAMS_NOT_READY',
+        message: 'Some teams are not ready for registration',
+        details: problems,
       })
-      .then((results) =>
-        results
-          .map((r) => r.question.sourceQuestionId)
-          .filter((id): id is string => Boolean(id)),
-      )
-
-    if (sourceQuestionIds.length > 0) {
-      await prisma.question.updateMany({
-        where: {
-          id: {
-            in: sourceQuestionIds,
-          },
-        },
-        data: {
-          usageStatus: QuestionUsageStatus.USED,
-          lastUsed: new Date(),
-        },
-      })
-    }
-
-    // optimistic endAt if duration active (read from DB only)
-    const finalDurationActive = currentEvaluation.durationActive === true
-    const hours = Number(currentEvaluation.durationHours ?? 0)
-    const mins = Number(currentEvaluation.durationMins ?? 0)
-    const deltaMs = computeDurationDeltaMs(finalDurationActive, hours, mins)
-    if (deltaMs > 0) {
-      const start = data.startAt as Date
-      data.endAt = new Date(start.getTime() + deltaMs)
+      return
     }
   }
 
-  if (
-    currentEvaluation.phase === EvaluationPhase.IN_PROGRESS &&
-    nextPhase === EvaluationPhase.GRADING
-  ) {
-    data.endAt = new Date()
-  }
-
-  const evaluation = await prisma.evaluation.update({
-    where: { id: evaluationId },
-    data,
-  })
+  const evaluation = await (prisma as PrismaClient).$transaction(
+    (tx: Prisma.TransactionClient) =>
+      moveEvaluationToPhase(
+        tx,
+        evaluationId,
+        nextPhase as EvaluationPhase,
+        new Date(),
+      ),
+    { timeout: PHASE_TRANSITION_TIMEOUT_MS },
+  )
 
   res.status(200).json(evaluation)
 }
@@ -232,5 +140,10 @@ export default withApiContext({
       roles: [Role.PROFESSOR, Role.STUDENT],
     }),
   ),
-  PATCH: withGroupScope(withAuthorization(patch, { roles: [Role.PROFESSOR] })),
+  PATCH: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(patch, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
 })

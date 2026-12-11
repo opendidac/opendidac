@@ -148,6 +148,15 @@ const EvaluationActionMenu = ({ groupScope, evaluation, onPhaseChange }) => {
       if (response.ok) {
         onPhaseChange?.(nextPhase)
         showSnackbar('Phase changed', 'success')
+      } else {
+        const data = await response.json().catch(() => ({}))
+        const details = Array.isArray(data.details) ? data.details : []
+        showSnackbar(
+          [data.message || 'The phase could not change', ...details].join(
+            ' — ',
+          ),
+          'error',
+        )
       }
     } finally {
       setChanging(false)

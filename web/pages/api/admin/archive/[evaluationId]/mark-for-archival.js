@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
-import { Role, ArchivalPhase } from '@prisma/client'
+import { EvaluationKind, Role, ArchivalPhase } from '@prisma/client'
 import { withAuthorization } from '@/middleware/withAuthorization'
 import { withApiContext } from '@/middleware/withApiContext'
 import { withEvaluation } from '@/middleware/withEvaluation'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
+import { updateTeamsOf } from '@/core/evaluation/meta'
 import { getUser } from '@/core/auth/auth'
 
 const post = async (req, res, ctx) => {
@@ -62,15 +64,21 @@ const post = async (req, res, ctx) => {
   }
 
   // Update evaluation to mark for archival
-  const updatedEvaluation = await prisma.evaluation.update({
-    where: { id: evaluationId },
-    data: {
-      archivalPhase: ArchivalPhase.MARKED_FOR_ARCHIVAL,
-      archivalDeadline: deadlineDate,
-    },
-    include: {
-      group: true,
-    },
+  const archivalData = {
+    archivalPhase: ArchivalPhase.MARKED_FOR_ARCHIVAL,
+    archivalDeadline: deadlineDate,
+  }
+
+  const updatedEvaluation = await prisma.$transaction(async (tx) => {
+    const updated = await tx.evaluation.update({
+      where: { id: evaluationId },
+      data: archivalData,
+      include: {
+        group: true,
+      },
+    })
+    await updateTeamsOf(tx, evaluationId, archivalData)
+    return updated
   })
 
   // TODO: Send notification to evaluation owner if requested
@@ -92,8 +100,11 @@ const post = async (req, res, ctx) => {
 
 export default withApiContext({
   POST: withEvaluation(
-    withAuthorization(post, {
-      roles: [Role.SUPER_ADMIN, Role.ARCHIVIST],
-    }),
+    withAuthorization(
+      withEvaluationKind(post, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      {
+        roles: [Role.SUPER_ADMIN, Role.ARCHIVIST],
+      },
+    ),
   ),
 })

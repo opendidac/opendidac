@@ -24,6 +24,7 @@ import {
   Typography,
 } from '@mui/material'
 import {
+  EvaluationKind,
   EvaluationPhase,
   StudentAnswerStatus,
   UserOnEvaluationAccessMode,
@@ -34,12 +35,14 @@ import FormatListNumberedSharpIcon from '@mui/icons-material/FormatListNumberedS
 import PeopleSharpIcon from '@mui/icons-material/PeopleSharp'
 import ModelTrainingSharpIcon from '@mui/icons-material/ModelTrainingSharp'
 import GradingSharpIcon from '@mui/icons-material/GradingSharp'
+import GroupsSharpIcon from '@mui/icons-material/GroupsSharp'
 import { Box, Stack } from '@mui/system'
 import { phaseGreaterThan } from '../phases'
 import StatusDisplay from '@/components/feedback/StatusDisplay'
 import Image from 'next/image'
 import { getStudentEntryLink } from '@/core/utils'
 import Link from 'next/link'
+import { overallCompletion } from '@/core/evaluation/metaOverview'
 
 const EvaluationSideMenu = ({
   groupScope,
@@ -48,11 +51,22 @@ const EvaluationSideMenu = ({
   attendance,
   progress,
   results,
+  teams,
+  teamsOverview,
   currentPhase,
   active,
   setActive,
 }) => {
   const isPurged = Boolean(evaluation.purgedAt)
+
+  // A meta-evaluation composes and follows teams; a team takes its settings
+  // and join link from its meta-evaluation.
+  const isMeta = evaluation.kind === EvaluationKind.META
+  const isTeam = evaluation.kind === EvaluationKind.TEAM
+  const metaCompletion = overallCompletion(teamsOverview ?? [])
+  const registeredCount = isMeta
+    ? (teams ?? []).reduce((sum, team) => sum + team.participantCount, 0)
+    : attendance?.registered?.length || 0
 
   const disableForPhaseOrPurge = (phase) => {
     const phaseDisabled = phaseGreaterThan(phase, currentPhase)
@@ -99,80 +113,98 @@ const EvaluationSideMenu = ({
 
   return (
     <MenuList>
-      <EvaluationMenuItem
-        icon={SettingsSharpIcon}
-        label="Settings"
-        phase={EvaluationPhase.SETTINGS}
-        currentPhase={currentPhase}
-        active={active}
-        setActive={setActive}
-        menuKey="settings"
-        disabled={disableForPhaseOrPurge(EvaluationPhase.SETTINGS)}
-        summary={<SettingsSummary evaluation={evaluation} />}
-      />
+      {!isTeam && (
+        <EvaluationMenuItem
+          icon={SettingsSharpIcon}
+          label="Settings"
+          phase={EvaluationPhase.SETTINGS}
+          currentPhase={currentPhase}
+          active={active}
+          setActive={setActive}
+          menuKey="settings"
+          disabled={disableForPhaseOrPurge(EvaluationPhase.SETTINGS)}
+          summary={<SettingsSummary evaluation={evaluation} isMeta={isMeta} />}
+        />
+      )}
 
-      <EvaluationMenuItem
-        icon={FormatListNumberedSharpIcon}
-        label="Composition"
-        details={`${composition?.length || 0} questions`}
-        phase={EvaluationPhase.COMPOSITION}
-        currentPhase={currentPhase}
-        active={active}
-        setActive={setActive}
-        menuKey="composition"
-        disabled={disableForPhaseOrPurge(EvaluationPhase.COMPOSITION)}
-        summary={
-          <CompositionSummary
-            evaluation={evaluation}
-            composition={composition}
-          />
-        }
-      />
+      {isMeta ? (
+        <EvaluationMenuItem
+          icon={GroupsSharpIcon}
+          label="Teams"
+          details={`${teams?.length || 0} teams`}
+          phase={EvaluationPhase.COMPOSITION}
+          currentPhase={currentPhase}
+          active={active}
+          setActive={setActive}
+          menuKey="composition"
+          disabled={disableForPhaseOrPurge(EvaluationPhase.COMPOSITION)}
+          summary={<TeamsSummary teams={teams} />}
+        />
+      ) : (
+        <EvaluationMenuItem
+          icon={FormatListNumberedSharpIcon}
+          label="Composition"
+          details={`${composition?.length || 0} questions`}
+          phase={EvaluationPhase.COMPOSITION}
+          currentPhase={currentPhase}
+          active={active}
+          setActive={setActive}
+          menuKey="composition"
+          disabled={disableForPhaseOrPurge(EvaluationPhase.COMPOSITION)}
+          summary={
+            <CompositionSummary
+              evaluation={evaluation}
+              composition={composition}
+            />
+          }
+        />
+      )}
 
       <EvaluationMenuItem
         icon={PeopleSharpIcon}
         label="Attendance"
         details={
           <>
-            {(!evaluation.desktopAppRequired ||
-              (evaluation.desktopAppRequired && evaluation.pin)) && (
-              <Tooltip
-                title={
-                  evaluation.desktopAppRequired
-                    ? 'Copy PIN to clipboard'
-                    : 'Copy invitation link to clipboard'
-                }
-                key="add-link-to-clipboard"
-              >
-                <IconButton
-                  onClick={(ev) => {
-                    ev.preventDefault()
-                    ev.stopPropagation()
-                    ;(async () => {
-                      if (evaluation.desktopAppRequired) {
-                        // Copy PIN only when desktop app is required
-                        if (evaluation.pin) {
-                          await navigator.clipboard.writeText(evaluation.pin)
-                        }
-                      } else {
-                        // Copy regular web URL
-                        await navigator.clipboard.writeText(
-                          getStudentEntryLink(evaluation.id),
-                        )
-                      }
-                    })()
-                  }}
+            {!isTeam &&
+              (!evaluation.desktopAppRequired ||
+                (evaluation.desktopAppRequired && evaluation.pin)) && (
+                <Tooltip
+                  title={
+                    evaluation.desktopAppRequired
+                      ? 'Copy PIN to clipboard'
+                      : 'Copy invitation link to clipboard'
+                  }
+                  key="add-link-to-clipboard"
                 >
-                  <Image
-                    alt="Copy link"
-                    src="/svg/icons/link.svg"
-                    width="18"
-                    height="18"
-                  />
-                </IconButton>
-              </Tooltip>
-            )}
-            {attendance?.registered?.length || 0} registered
+                  <IconButton
+                    onClick={(ev) => {
+                      ev.preventDefault()
+                      ev.stopPropagation()
+                      ;(async () => {
+                        if (evaluation.desktopAppRequired) {
+                          // Copy PIN only when desktop app is required
+                          if (evaluation.pin) {
+                            await navigator.clipboard.writeText(evaluation.pin)
+                          }
+                        } else {
+                          // Copy regular web URL
+                          await navigator.clipboard.writeText(
+                            getStudentEntryLink(evaluation.id),
+                          )
+                        }
+                      })()
+                    }}
+                  >
+                    <Image
+                      alt="Copy link"
+                      src="/svg/icons/link.svg"
+                      width="18"
+                      height="18"
+                    />
+                  </IconButton>
+                </Tooltip>
+              )}
+            {registeredCount} registered
           </>
         }
         phase={EvaluationPhase.REGISTRATION}
@@ -181,7 +213,16 @@ const EvaluationSideMenu = ({
         setActive={setActive}
         menuKey="attendance"
         disabled={disableForPhaseOrPurge(EvaluationPhase.REGISTRATION)}
-        summary={<AttendanceSummary attendance={attendance} />}
+        summary={
+          isMeta ? (
+            <MetaAttendanceSummary
+              registeredCount={registeredCount}
+              attendance={attendance}
+            />
+          ) : (
+            <AttendanceSummary attendance={attendance} />
+          )
+        }
       />
 
       <EvaluationMenuItem
@@ -192,6 +233,8 @@ const EvaluationSideMenu = ({
             <Typography variant="body2" color="error">
               Purged
             </Typography>
+          ) : isMeta ? (
+            `${metaCompletion.answered}% answered`
           ) : (
             <>
               <Link
@@ -230,7 +273,7 @@ const EvaluationSideMenu = ({
         setActive={setActive}
         menuKey="progress"
         disabled={disableForPhaseOrPurge(EvaluationPhase.IN_PROGRESS)}
-        summary={<ProgressSummary progress={progress} />}
+        summary={isMeta ? null : <ProgressSummary progress={progress} />}
       />
 
       <EvaluationMenuItem
@@ -241,6 +284,8 @@ const EvaluationSideMenu = ({
             <Typography variant="body2" color="error">
               Purged
             </Typography>
+          ) : isMeta ? (
+            `${metaCompletion.graded}%`
           ) : (
             `${overallGrading(results)}%`
           )
@@ -251,7 +296,7 @@ const EvaluationSideMenu = ({
         setActive={setActive}
         menuKey="results"
         disabled={disableForPhaseOrPurge(EvaluationPhase.GRADING)}
-        summary={<GradingSummary results={results} />}
+        summary={isMeta ? null : <GradingSummary results={results} />}
       />
     </MenuList>
   )
@@ -305,8 +350,10 @@ const EvaluationMenuItem = ({
     </>
   )
 }
-const SettingsSummary = ({ evaluation }) => {
+const SettingsSummary = ({ evaluation, isMeta }) => {
+  // the students of a meta-evaluation are the members of its teams
   const isAccessListRestricted =
+    isMeta ||
     evaluation.accessMode === UserOnEvaluationAccessMode.LINK_AND_ACCESS_LIST
 
   const isIpRestricted =
@@ -335,11 +382,13 @@ const SettingsSummary = ({ evaluation }) => {
           - Access list restriction is active.
         </Typography>
       )}
-      {isAccessListRestricted && evaluation.accessList?.length > 0 && (
-        <Typography variant="caption" pl={2}>
-          - Access list contains {evaluation.accessList.length} students
-        </Typography>
-      )}
+      {!isMeta &&
+        isAccessListRestricted &&
+        evaluation.accessList?.length > 0 && (
+          <Typography variant="caption" pl={2}>
+            - Access list contains {evaluation.accessList.length} students
+          </Typography>
+        )}
       {evaluation.ipRestrictions && (
         <Typography variant="caption" pl={2}>
           - IP restrictions are active.
@@ -411,6 +460,46 @@ const CompositionSummary = ({ evaluation, composition }) => {
     </Stack>
   )
 }
+
+const TeamsSummary = ({ teams }) => {
+  if (!teams) return null
+  const withoutMembers = teams.filter((team) => team.members.length === 0)
+  const withoutQuestions = teams.filter((team) => team.questionCount === 0)
+  const memberCount = teams.reduce((sum, team) => sum + team.members.length, 0)
+  return (
+    <Stack>
+      <Typography
+        variant="caption"
+        color={teams.length === 0 ? 'error' : 'text.primary'}
+      >
+        - {teams.length} teams, {memberCount} students.
+      </Typography>
+      {withoutMembers.length > 0 && (
+        <Typography variant="caption" color="error">
+          - {withoutMembers.length} teams without members.
+        </Typography>
+      )}
+      {withoutQuestions.length > 0 && (
+        <Typography variant="caption" color="error">
+          - {withoutQuestions.length} teams without questions.
+        </Typography>
+      )}
+    </Stack>
+  )
+}
+
+const MetaAttendanceSummary = ({ registeredCount, attendance }) => (
+  <Stack>
+    <Typography variant="caption">
+      - {registeredCount} students registered in their teams.
+    </Typography>
+    {attendance?.denied?.length > 0 && (
+      <Typography variant="caption" color={'error'}>
+        - {attendance.denied.length} students without a team.
+      </Typography>
+    )}
+  </Stack>
+)
 
 const AttendanceSummary = ({ attendance }) => {
   if (!attendance) {

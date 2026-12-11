@@ -24,21 +24,20 @@ import JoinClipboard from '../../JoinClipboard'
 import StudentProgressGrid from './progress/StudentProgressGrid'
 import MinutesSelector from './progress/MinutesSelector'
 import EvaluationCountDown from './progress/EvaluationCountDown'
-import { EvaluationPhase } from '@prisma/client'
+import { EvaluationKind, EvaluationPhase } from '@prisma/client'
 
-const EvaluationInProgress = ({
+/**
+ * Reduces or extends the remaining time of an evaluation in progress. On a
+ * meta-evaluation, the change applies to all of its teams.
+ */
+export const useAdjustDuration = (
   groupScope,
-  evaluation,
-  attendance,
-  progress,
+  evaluationId,
   onDurationChanged,
-  onPinUpdated,
-}) => {
-  const evaluationId = evaluation.id
-
+) => {
   const { show: showSnackbar } = useSnackbar()
 
-  const handleAdjustDuration = useCallback(
+  return useCallback(
     async (action, minutes) => {
       await fetch(`/api/${groupScope}/evaluations/${evaluationId}/progress`, {
         method: 'PATCH',
@@ -66,6 +65,26 @@ const EvaluationInProgress = ({
     },
     [evaluationId, onDurationChanged, showSnackbar, groupScope],
   )
+}
+
+const EvaluationInProgress = ({
+  groupScope,
+  evaluation,
+  attendance,
+  progress,
+  onDurationChanged,
+  onPinUpdated,
+}) => {
+  const evaluationId = evaluation.id
+
+  // a team follows the time and the join link of its meta-evaluation
+  const isTeam = evaluation.kind === EvaluationKind.TEAM
+
+  const handleAdjustDuration = useAdjustDuration(
+    groupScope,
+    evaluationId,
+    onDurationChanged,
+  )
 
   if (!attendance || !progress) {
     return null
@@ -90,18 +109,21 @@ const EvaluationInProgress = ({
                 Download Desktop App
               </Button>
             )}
-            <JoinClipboard
-              groupScope={groupScope}
-              evaluationId={evaluationId}
-              desktopAppRequired={evaluation.desktopAppRequired || false}
-              pin={evaluation.pin}
-              onPinUpdated={onPinUpdated}
-            />
+            {!isTeam && (
+              <JoinClipboard
+                groupScope={groupScope}
+                evaluationId={evaluationId}
+                desktopAppRequired={evaluation.desktopAppRequired || false}
+                pin={evaluation.pin}
+                onPinUpdated={onPinUpdated}
+              />
+            )}
           </Stack>
         }
       />
 
-      {evaluation.phase === EvaluationPhase.IN_PROGRESS &&
+      {!isTeam &&
+        evaluation.phase === EvaluationPhase.IN_PROGRESS &&
         evaluation.durationActive && (
           <DurationManager
             evaluation={evaluation}
@@ -119,7 +141,7 @@ const EvaluationInProgress = ({
   )
 }
 
-const DurationManager = ({ evaluation, onAdjust, onEvaluationEnd }) => {
+export const DurationManager = ({ evaluation, onAdjust, onEvaluationEnd }) => {
   return (
     <Stack pt={4} pb={4} spacing={2}>
       <Stack

@@ -19,12 +19,15 @@ import {
   UserOnEvaluationAccessMode,
   QuestionSource,
   EvaluationPhase,
+  EvaluationKind,
 } from '@prisma/client'
 import {
   withAuthorization,
   withGroupScope,
 } from '@/middleware/withAuthorization'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { withApiContext } from '@/middleware/withApiContext'
+import { propagateSharedSettings } from '@/core/evaluation/meta'
 
 const get = async (req, res, ctx) => {
   const { prisma } = ctx
@@ -35,6 +38,12 @@ const get = async (req, res, ctx) => {
       id: evaluationId,
     },
     include: {
+      parentEvaluation: {
+        select: {
+          id: true,
+          label: true,
+        },
+      },
       purgedBy: {
         select: {
           id: true,
@@ -57,6 +66,16 @@ const get = async (req, res, ctx) => {
   res.status(200).json(evaluation)
 }
 
+/*
+ ** The teams of a meta-evaluation follow its shared settings, including the
+ ** end of the in-progress phase when the duration changes.
+ * */
+const propagateIfMeta = async (prisma, evaluation, evaluationId) => {
+  if (evaluation.kind === EvaluationKind.META) {
+    await propagateSharedSettings(prisma, evaluationId)
+  }
+}
+
 const patch = async (req, res, ctx) => {
   const { prisma } = ctx
   const { evaluationId } = req.query
@@ -66,6 +85,7 @@ const patch = async (req, res, ctx) => {
       id: evaluationId,
     },
     select: {
+      kind: true,
       phase: true,
       startAt: true,
       durationActive: true,
@@ -150,9 +170,13 @@ const patch = async (req, res, ctx) => {
     const signedDelta = action === 'reduce' ? -deltaMs : deltaMs
     const newEndAt = new Date(new Date(current.endAt).getTime() + signedDelta)
 
-    const updated = await prisma.evaluation.update({
-      where: { id: evaluationId },
-      data: { endAt: newEndAt },
+    const updated = await prisma.$transaction(async (prisma) => {
+      const evaluation = await prisma.evaluation.update({
+        where: { id: evaluationId },
+        data: { endAt: newEndAt },
+      })
+      await propagateIfMeta(prisma, currentEvaluation, evaluationId)
+      return evaluation
     })
 
     res.status(200).json(updated)
@@ -245,6 +269,12 @@ const patch = async (req, res, ctx) => {
     data.desktopAppRequired = Boolean(desktopAppRequired)
   }
 
+  if (currentEvaluation.kind === EvaluationKind.META) {
+    // students reach a meta-evaluation through the access lists of its teams
+    delete data.accessMode
+    delete data.accessList
+  }
+
   let evaluationAfterUpdate = undefined
   await prisma.$transaction(async (prisma) => {
     evaluationAfterUpdate = await prisma.evaluation.update({
@@ -253,6 +283,8 @@ const patch = async (req, res, ctx) => {
       },
       data: data,
     })
+
+    await propagateIfMeta(prisma, currentEvaluation, evaluationId)
 
     if (
       currentEvaluation.accessMode ===
@@ -278,12 +310,22 @@ const del = async (req, res, ctx) => {
   const { groupScope, evaluationId } = req.query
 
   /*
-        get all the questions related to this evaluation
+        get all the questions related to this evaluation, and to its teams for a meta-evaluation
         It is not possible to cascade delete the questions because we passed bv and an intermediate relation
      */
+  const teams = await prisma.evaluation.findMany({
+    where: {
+      parentEvaluationId: evaluationId,
+      kind: EvaluationKind.TEAM,
+    },
+    select: { id: true },
+  })
+
   const jstqs = await prisma.evaluationToQuestion.findMany({
     where: {
-      evaluationId: evaluationId,
+      evaluationId: {
+        in: [evaluationId, ...teams.map((team) => team.id)],
+      },
     },
   })
 
@@ -316,6 +358,16 @@ const del = async (req, res, ctx) => {
 
 export default withApiContext({
   GET: withGroupScope(withAuthorization(get, { roles: [Role.PROFESSOR] })),
-  PATCH: withGroupScope(withAuthorization(patch, { roles: [Role.PROFESSOR] })),
-  DELETE: withGroupScope(withAuthorization(del, { roles: [Role.PROFESSOR] })),
+  PATCH: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(patch, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
+  DELETE: withGroupScope(
+    withAuthorization(
+      withEvaluationKind(del, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      { roles: [Role.PROFESSOR] },
+    ),
+  ),
 })

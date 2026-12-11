@@ -24,7 +24,7 @@ import Loading from '@/components/feedback/Loading'
 import LayoutMain from '@/components/layout/LayoutMain'
 import { Stack } from '@mui/system'
 import BackButton from '@/components/layout/BackButton'
-import { Typography } from '@mui/material'
+import { Chip, Typography } from '@mui/material'
 import DisplayPhase from '../DisplayPhase'
 import LayoutSplitScreen from '@/components/layout/LayoutSplitScreen'
 import EvaluationSideMenu from '../evaluation/layout/EvaluationSideMenu'
@@ -35,11 +35,22 @@ import EvaluationAttendance from '../evaluation/phases/EvaluationAttendance'
 import EvaluationInProgress from '../evaluation/phases/EvaluationInProgress'
 import EvaluationResults from '../evaluation/phases/EvaluationResults'
 import { useEffect, useRef, useState } from 'react'
-import { Role, EvaluationPhase } from '@prisma/client'
+import { Role, EvaluationPhase, EvaluationKind } from '@prisma/client'
 import ArchivalStatusStamp from '../../admin/archiving/ArchivalStatusStamp'
+import JoinClipboard from '../JoinClipboard'
+import {
+  DurationManager,
+  useAdjustDuration,
+} from '../evaluation/phases/EvaluationInProgress'
+import MetaEvaluationTeams from '../meta/MetaEvaluationTeams'
+import TeamPhaseNotice from '../meta/TeamPhaseNotice'
+import useMetaTeams from '../meta/useMetaTeams'
+import ExportMetaCSV from '../meta/ExportMetaCSV'
+import ExportPdfButton from '../evaluation/phases/results/ExportPdfButton'
 
 const STUDENTS_ATTENDANCE_PULL_INTERVAL = 1000
 const STUDENTS_PROGRESS_PULL_INTERVAL = 5000
+const TEAMS_PULL_INTERVAL = 5000
 
 // --- Disable logic owned by parent so we can auto-switch on purge/phase change ---
 const PHASE_BY_MENU = {
@@ -94,7 +105,42 @@ const EvaluationPage = () => {
     fetcher,
   )
 
-  const shouldFetchComposition = groupScope && evaluationId && evaluation
+  // A meta-evaluation has teams instead of questions and students of its own;
+  // a team is a regular evaluation that follows its meta-evaluation.
+  const isMeta = evaluation?.kind === EvaluationKind.META
+  const isTeam = evaluation?.kind === EvaluationKind.TEAM
+
+  const teamsApi = useMetaTeams(groupScope, isMeta ? evaluationId : null, {
+    refreshInterval:
+      isMeta && phaseGT(evaluation.phase, EvaluationPhase.COMPOSITION)
+        ? TEAMS_PULL_INTERVAL
+        : 0,
+  })
+
+  const shouldFetchTeamsOverview =
+    isMeta && phaseGT(evaluation.phase, EvaluationPhase.REGISTRATION)
+
+  const { data: teamsOverview } = useSWR(
+    shouldFetchTeamsOverview
+      ? `/api/${groupScope}/evaluations/${evaluationId}/teams/overview`
+      : null,
+    fetcher,
+    { refreshInterval: TEAMS_PULL_INTERVAL },
+  )
+
+  const handleAdjustDuration = useAdjustDuration(groupScope, evaluationId, () =>
+    mutate(),
+  )
+
+  // Teams have no settings page of their own
+  useEffect(() => {
+    if (isTeam && activeMenu === 'settings') {
+      setActiveMenu('composition')
+    }
+  }, [isTeam, activeMenu])
+
+  const shouldFetchComposition =
+    groupScope && evaluationId && evaluation && !isMeta
 
   const {
     data: composition,
@@ -133,6 +179,7 @@ const EvaluationPage = () => {
     groupScope &&
     evaluationId &&
     evaluation &&
+    !isMeta &&
     !phaseGT(EvaluationPhase.IN_PROGRESS, evaluation.phase)
 
   const {
@@ -151,6 +198,7 @@ const EvaluationPage = () => {
     groupScope &&
     evaluationId &&
     evaluation &&
+    !isMeta &&
     phaseGT(evaluation.phase, EvaluationPhase.IN_PROGRESS)
 
   const {
@@ -188,6 +236,42 @@ const EvaluationPage = () => {
     }
   }, [evaluation?.purgedAt, evaluation?.phase, activeMenu]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const renderMetaPanel = (
+    title,
+    { withJoinLink = false, extra = null, actions = null } = {},
+  ) => (
+    <Stack spacing={2} flex={1}>
+      {extra}
+      <MetaEvaluationTeams
+        groupScope={groupScope}
+        evaluation={evaluation}
+        teamsApi={teamsApi}
+        deniedStudents={attendance?.denied ?? []}
+        overview={teamsOverview}
+        title={title}
+        action={
+          <>
+            {actions}
+            {withJoinLink && (
+              <JoinClipboard
+                groupScope={groupScope}
+                evaluationId={evaluation.id}
+                desktopAppRequired={evaluation.desktopAppRequired || false}
+                pin={evaluation.pin}
+                onPinUpdated={() => mutate()}
+              />
+            )}
+          </>
+        }
+      />
+    </Stack>
+  )
+
+  const backUrl =
+    isTeam && evaluation?.parentEvaluation
+      ? `/${groupScope}/evaluations/${evaluation.parentEvaluation.id}`
+      : `/${groupScope}/evaluations`
+
   return (
     <Authorization allowRoles={[Role.PROFESSOR]}>
       <Loading
@@ -204,12 +288,20 @@ const EvaluationPage = () => {
             hideLogo
             header={
               <Stack direction="row" alignItems="center" spacing={1}>
-                <BackButton backUrl={`/${groupScope}/evaluations`} />
+                <BackButton backUrl={backUrl} />
                 {phase && <DisplayPhase phase={phase.phase} />}
                 {evaluation.id && (
-                  <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-                    {evaluation.label}
+                  <Typography variant="h6" component="h1" sx={{ flexGrow: 1 }}>
+                    {isTeam && evaluation.parentEvaluation
+                      ? `${evaluation.parentEvaluation.label} › ${evaluation.label}`
+                      : evaluation.label}
                   </Typography>
+                )}
+                {isMeta && (
+                  <Chip size="small" color="info" label="Meta-evaluation" />
+                )}
+                {isTeam && evaluation.teamDomain && (
+                  <Chip size="small" label={evaluation.teamDomain} />
                 )}
               </Stack>
             }
@@ -229,25 +321,35 @@ const EvaluationPage = () => {
                           attendance={attendance}
                           progress={progress}
                           results={results}
+                          teams={teamsApi.teams}
+                          teamsOverview={teamsOverview}
                           currentPhase={evaluation.phase}
                           active={activeMenu}
                           setActive={(menu) => setActiveMenu(menu)}
                         />
                       </Stack>
                       <Stack>
-                        <EvaluationActionMenu
-                          groupScope={groupScope}
-                          evaluation={evaluation}
-                          onPhaseChange={(newPhase) => {
-                            // Navigate deterministically to the new phase's
-                            // menu — do not depend on the refetch timing.
-                            const menu =
-                              newPhase && getPhaseDetails(newPhase)?.menu
-                            if (menu) setActiveMenu(menu)
-                            mutate()
-                            mutatePhase()
-                          }}
-                        />
+                        {isTeam ? (
+                          <TeamPhaseNotice
+                            groupScope={groupScope}
+                            parentEvaluation={evaluation.parentEvaluation}
+                          />
+                        ) : (
+                          <EvaluationActionMenu
+                            groupScope={groupScope}
+                            evaluation={evaluation}
+                            onPhaseChange={(newPhase) => {
+                              // Navigate deterministically to the new phase's
+                              // menu — do not depend on the refetch timing.
+                              const menu =
+                                newPhase && getPhaseDetails(newPhase)?.menu
+                              if (menu) setActiveMenu(menu)
+                              mutate()
+                              mutatePhase()
+                              teamsApi.mutate()
+                            }}
+                          />
+                        )}
                       </Stack>
                     </Stack>
                   }
@@ -261,7 +363,46 @@ const EvaluationPage = () => {
                         />
                       )}
 
-                      {activeMenu === 'composition' && (
+                      {isMeta &&
+                        activeMenu === 'composition' &&
+                        renderMetaPanel('Teams')}
+
+                      {isMeta &&
+                        activeMenu === 'attendance' &&
+                        renderMetaPanel('Attendance', { withJoinLink: true })}
+
+                      {isMeta &&
+                        activeMenu === 'progress' &&
+                        renderMetaPanel('Progress', {
+                          withJoinLink: true,
+                          extra: evaluation.phase ===
+                            EvaluationPhase.IN_PROGRESS &&
+                            evaluation.durationActive && (
+                              <DurationManager
+                                evaluation={evaluation}
+                                onAdjust={handleAdjustDuration}
+                              />
+                            ),
+                        })}
+
+                      {isMeta &&
+                        activeMenu === 'results' &&
+                        renderMetaPanel('Results & Feedback', {
+                          actions: (
+                            <>
+                              <ExportMetaCSV
+                                evaluation={evaluation}
+                                overview={teamsOverview}
+                              />
+                              <ExportPdfButton
+                                groupScope={groupScope}
+                                evaluationId={evaluation.id}
+                              />
+                            </>
+                          ),
+                        })}
+
+                      {!isMeta && activeMenu === 'composition' && (
                         <EvaluationComposition
                           groupScope={groupScope}
                           evaluation={evaluation}
@@ -272,7 +413,7 @@ const EvaluationPage = () => {
                         />
                       )}
 
-                      {activeMenu === 'attendance' && (
+                      {!isMeta && activeMenu === 'attendance' && (
                         <EvaluationAttendance
                           groupScope={groupScope}
                           evaluation={evaluation}
@@ -281,7 +422,7 @@ const EvaluationPage = () => {
                         />
                       )}
 
-                      {activeMenu === 'progress' && (
+                      {!isMeta && activeMenu === 'progress' && (
                         <EvaluationInProgress
                           groupScope={groupScope}
                           evaluation={evaluation}
@@ -292,7 +433,7 @@ const EvaluationPage = () => {
                         />
                       )}
 
-                      {activeMenu === 'results' && (
+                      {!isMeta && activeMenu === 'results' && (
                         <EvaluationResults
                           groupScope={groupScope}
                           evaluation={evaluation}

@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-import { Role, ArchivalPhase } from '@prisma/client'
+import { EvaluationKind, Role, ArchivalPhase } from '@prisma/client'
 import { withAuthorization } from '@/middleware/withAuthorization'
 import { withApiContext } from '@/middleware/withApiContext'
 import { withEvaluation } from '@/middleware/withEvaluation'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
 import { getUser } from '@/core/auth/auth'
 import { purgeEvaluationData } from '@/core/evaluation/purge'
 
@@ -67,8 +68,11 @@ const post = async (req, res, ctx) => {
 
 export default withApiContext({
   POST: withEvaluation(
-    withAuthorization(post, {
-      roles: [Role.SUPER_ADMIN, Role.ARCHIVIST],
-    }),
+    withAuthorization(
+      withEvaluationKind(post, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      {
+        roles: [Role.SUPER_ADMIN, Role.ARCHIVIST],
+      },
+    ),
   ),
 })

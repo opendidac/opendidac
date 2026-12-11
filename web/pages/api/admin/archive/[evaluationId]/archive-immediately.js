@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
-import { Role, ArchivalPhase } from '@prisma/client'
+import { EvaluationKind, Role, ArchivalPhase } from '@prisma/client'
 import { withAuthorization } from '@/middleware/withAuthorization'
 import { withApiContext } from '@/middleware/withApiContext'
 import { withEvaluation } from '@/middleware/withEvaluation'
+import { withEvaluationKind } from '@/middleware/withEvaluationKind'
+import { updateTeamsOf } from '@/core/evaluation/meta'
 
 const post = async (req, res, ctx) => {
   const { prisma, evaluation, user } = ctx
@@ -40,17 +42,23 @@ const post = async (req, res, ctx) => {
   }
 
   // Update evaluation to archived state
-  const updatedEvaluation = await prisma.evaluation.update({
-    where: { id: evaluationId },
-    data: {
-      archivalPhase: ArchivalPhase.ARCHIVED, // Ensure phase is set correctly
-      archivedAt: new Date(),
-      archivedByUserEmail: user.email,
-    },
-    include: {
-      group: true,
-      archivedBy: true,
-    },
+  const archivalData = {
+    archivalPhase: ArchivalPhase.ARCHIVED, // Ensure phase is set correctly
+    archivedAt: new Date(),
+    archivedByUserEmail: user.email,
+  }
+
+  const updatedEvaluation = await prisma.$transaction(async (tx) => {
+    const updated = await tx.evaluation.update({
+      where: { id: evaluationId },
+      data: archivalData,
+      include: {
+        group: true,
+        archivedBy: true,
+      },
+    })
+    await updateTeamsOf(tx, evaluationId, archivalData)
+    return updated
   })
 
   res.status(200).json({
@@ -61,8 +69,11 @@ const post = async (req, res, ctx) => {
 
 export default withApiContext({
   POST: withEvaluation(
-    withAuthorization(post, {
-      roles: [Role.SUPER_ADMIN, Role.ARCHIVIST],
-    }),
+    withAuthorization(
+      withEvaluationKind(post, [EvaluationKind.STANDARD, EvaluationKind.META]),
+      {
+        roles: [Role.SUPER_ADMIN, Role.ARCHIVIST],
+      },
+    ),
   ),
 })

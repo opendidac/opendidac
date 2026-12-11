@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { EvaluationKind } from '@prisma/client'
 import { useSnackbar } from '@/context/SnackbarContext'
 import { Stack, Typography, Button } from '@mui/material'
 import Link from 'next/link'
@@ -30,6 +31,10 @@ const EvaluationAttendance = ({
   onAttendanceChanged,
 }) => {
   const evaluationId = evaluation.id
+
+  // students reach a team through its meta-evaluation, which handles the
+  // students in no team
+  const isTeam = evaluation.kind === EvaluationKind.TEAM
 
   const { show: showSnackbar } = useSnackbar()
 
@@ -52,13 +57,15 @@ const EvaluationAttendance = ({
                 Download Desktop App
               </Button>
             )}
-            <JoinClipboard
-              groupScope={groupScope}
-              evaluationId={evaluationId}
-              desktopAppRequired={evaluation.desktopAppRequired || false}
-              pin={evaluation.pin}
-              onPinUpdated={() => onAttendanceChanged()}
-            />
+            {!isTeam && (
+              <JoinClipboard
+                groupScope={groupScope}
+                evaluationId={evaluationId}
+                desktopAppRequired={evaluation.desktopAppRequired || false}
+                pin={evaluation.pin}
+                onPinUpdated={() => onAttendanceChanged()}
+              />
+            )}
           </Stack>
         }
       />
@@ -71,7 +78,7 @@ const EvaluationAttendance = ({
             students={attendance?.registered ?? []}
           />
         </Stack>
-        {attendance?.denied?.length > 0 && (
+        {!isTeam && attendance?.denied?.length > 0 && (
           <Stack flex={1}>
             <Typography variant="h6">Denied Students</Typography>
             <DeniedStudentsInEvaluation
