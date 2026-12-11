@@ -36,6 +36,15 @@ OpenDidac simplifies evaluation management through four distinct phases:
 
 4. **Finished Phase**: Students receive their grades and feedback, while educators have access to comprehensive results, with options to update grades and download reports in CSV and PDF formats.
 
+### Meta-evaluations
+
+A meta-evaluation runs one session for several teams of students, each team answering its own questions. It suits project checks where every team works in a different domain.
+
+- **Teams**: the professor creates teams of one to three students, gives each a label and a free-text domain visible to professors only, and composes the questions of each team. Several teams can share a domain, and a composition can be copied from one team to another. A student belongs to one team only.
+- **One session**: the meta-evaluation holds the settings, the phase, the PIN and the link shared by all its teams. Students join through the single link and are sent to their team; a student without a team waits until the professor adds them to one.
+- **Follow-up and results**: the professor follows the progress and the grading of each team, grades each team with the usual grading page, and exports the results of all the teams in one CSV or PDF file.
+- **Reuse**: a meta-evaluation can be copied with its teams and their compositions, for instance from one semester to the next.
+
 ## Tech Stack
 - Frontend: Next.js 16 (React 19)
 - Backend: Prisma ORM
