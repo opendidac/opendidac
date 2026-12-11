@@ -15,6 +15,7 @@
  */
 
 import NextAuth from 'next-auth'
+import KeycloakProvider from 'next-auth/providers/keycloak'
 import { PrismaAdapter } from '@auth/prisma-adapter'
 import { EvaluationPhase, Role, UserOnEvaluationStatus } from '@prisma/client'
 import { getPrismaClient } from '@/core/hooks/usePrisma'
@@ -176,9 +177,24 @@ const switchEduId = {
   },
 }
 
+/**
+ * Local development only: signs in through the Keycloak of dev/docker-compose.yml
+ * when NEXTAUTH_KEYCLOAK_ISSUER_BASE_URL is set, for testing without SWITCH.
+ */
+function localKeycloakProvider() {
+  if (!process.env.NEXTAUTH_KEYCLOAK_ISSUER_BASE_URL) return []
+  return [
+    KeycloakProvider({
+      clientId: process.env.NEXTAUTH_KEYCLOAK_CLIENT_ID,
+      clientSecret: process.env.NEXTAUTH_KEYCLOAK_CLIENT_SECRET,
+      issuer: process.env.NEXTAUTH_KEYCLOAK_ISSUER_BASE_URL,
+    }),
+  ]
+}
+
 export const authOptions = {
   adapter: MyAdapter,
-  providers: [switchEduId],
+  providers: [switchEduId, ...localKeycloakProvider()],
   secret: process.env.NEXTAUTH_SECRET,
   callbacks: {
     async session({ session, user }) {

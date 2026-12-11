@@ -68,7 +68,7 @@ docker compose up
 
 ### Keycloak Setup
 
-> [!warning] This step is no longer necessary, as we are now using SWITCH edu-id as the IDP. You may skip to the next section.
+> [!note] This step is optional: OpenDidac signs in through SWITCH edu-ID, configured in the next section. The local Keycloak lets you sign in without the SWITCH client secret, and create as many test students as you need.
 
 Once the container is running, you can access the Keycloak admin console at `http://localhost:8080/`, with the default credentials `admin` for both username and password. You are then able to setup your Keycloak environment.
 
@@ -95,7 +95,10 @@ You may now create a `.env.local` file in the `web` directory with the following
 NEXTAUTH_KEYCLOAK_CLIENT_ID=OpenDidac-client
 NEXTAUTH_KEYCLOAK_CLIENT_SECRET=<client secret>
 NEXTAUTH_KEYCLOAK_ISSUER_BASE_URL=http://localhost:8080/realms/OpenDidac
+NEXT_PUBLIC_AUTH_PROVIDER_ID=keycloak
 ```
+
+The Keycloak provider is enabled only when `NEXTAUTH_KEYCLOAK_ISSUER_BASE_URL` is set, and `NEXT_PUBLIC_AUTH_PROVIDER_ID=keycloak` makes the sign-in button use it instead of SWITCH edu-ID. Remove both to sign in through SWITCH again. You still need the `NEXTAUTH_SECRET` and `NEXTAUTH_URL` of the next section.
 
 ### OpenDidac Environment Variables
 
