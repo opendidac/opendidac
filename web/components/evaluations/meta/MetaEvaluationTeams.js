@@ -160,7 +160,7 @@ const MetaEvaluationTeams = ({
             <TableCell align="right">Registered</TableCell>
             {showFollowUp && (
               <>
-                <TableCell align="right">Submitted</TableCell>
+                <TableCell align="right">Answered</TableCell>
                 <TableCell align="right">Graded</TableCell>
               </>
             )}
@@ -337,7 +337,7 @@ const percent = (part, total) =>
   total > 0 ? `${Math.round((part / total) * 100)}%` : '—'
 
 /**
- * Answers submitted by the team, and answers graded with the success rate of
+ * Answers given by the team, and answers graded with the success rate of
  * the graded ones.
  */
 const TeamFollowUpCells = ({ overview }) => {
@@ -354,9 +354,9 @@ const TeamFollowUpCells = ({ overview }) => {
     <>
       <TableCell align="right">
         <Tooltip
-          title={`${answers.submitted} of ${answers.total} answers submitted, ${finishedCount} of ${participantCount} students finished`}
+          title={`${answers.answered} of ${answers.total} answers given (${answers.submitted} submitted), ${finishedCount} of ${participantCount} students finished`}
         >
-          <span>{percent(answers.submitted, answers.total)}</span>
+          <span>{percent(answers.answered, answers.total)}</span>
         </Tooltip>
       </TableCell>
       <TableCell align="right">

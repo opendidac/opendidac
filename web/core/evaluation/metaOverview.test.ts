@@ -83,7 +83,13 @@ describe('summarizeTeam', () => {
       finishedCount: 1,
       questionCount: 2,
       totalPoints: 10,
-      answers: { total: 4, missing: 1, inProgress: 1, submitted: 2 },
+      answers: {
+        total: 4,
+        missing: 1,
+        inProgress: 1,
+        submitted: 2,
+        answered: 3,
+      },
       grading: { total: 4, signed: 2, awardedPoints: 9, maxPointsSigned: 10 },
     })
   })
@@ -118,9 +124,9 @@ describe('overallCompletion', () => {
       evaluationToQuestions: [],
     })
     expect(overallCompletion([summary, empty])).toEqual({
-      submitted: 50,
+      answered: 75,
       graded: 50,
     })
-    expect(overallCompletion([])).toEqual({ submitted: 0, graded: 0 })
+    expect(overallCompletion([])).toEqual({ answered: 0, graded: 0 })
   })
 })

@@ -234,7 +234,7 @@ const EvaluationSideMenu = ({
               Purged
             </Typography>
           ) : isMeta ? (
-            `${metaCompletion.submitted}% submitted`
+            `${metaCompletion.answered}% answered`
           ) : (
             <>
               <Link

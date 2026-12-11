@@ -342,7 +342,7 @@ describe.skipIf(!DATABASE_URL)('meta-evaluation on a database', () => {
       participantCount: 1,
       questionCount: 2,
       totalPoints: 8,
-      answers: { total: 1, submitted: 1 },
+      answers: { total: 1, submitted: 1, answered: 1 },
       grading: { total: 1, signed: 1, awardedPoints: 3, maxPointsSigned: 4 },
     })
     expect(team3.students).toEqual([

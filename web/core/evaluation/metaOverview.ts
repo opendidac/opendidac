@@ -92,6 +92,8 @@ export interface TeamOverview {
     missing: number
     inProgress: number
     submitted: number
+    /** answers the student started, saved or submitted */
+    answered: number
   }
   grading: {
     total: number
@@ -113,7 +115,13 @@ export const summarizeTeam = (team: TeamOverviewRecord): TeamOverview => {
   const questions = team.evaluationToQuestions
   const totalPoints = questions.reduce((sum, { points }) => sum + points, 0)
 
-  const answers = { total: 0, missing: 0, inProgress: 0, submitted: 0 }
+  const answers = {
+    total: 0,
+    missing: 0,
+    inProgress: 0,
+    submitted: 0,
+    answered: 0,
+  }
   const grading = { total: 0, signed: 0, awardedPoints: 0, maxPointsSigned: 0 }
 
   for (const { points, question } of questions) {
@@ -124,6 +132,9 @@ export const summarizeTeam = (team: TeamOverviewRecord): TeamOverview => {
         answers.inProgress += 1
       if (answer.status === StudentAnswerStatus.SUBMITTED)
         answers.submitted += 1
+      // as the progress of a regular evaluation: an answer saved counts,
+      // students rarely submit each question one by one
+      if (answer.status !== StudentAnswerStatus.MISSING) answers.answered += 1
 
       grading.total += 1
       if (answer.studentGrading?.signedByUserEmail) {
@@ -190,15 +201,15 @@ export const getTeamsOverview = async (
 }
 
 /**
- * Completion over all teams, in percent: answers submitted and answers
+ * Completion over all teams, in percent: answers given and answers
  * graded.
  */
 export const overallCompletion = (teams: TeamOverview[]) => {
   const sum = (pick: (team: TeamOverview) => number) =>
     teams.reduce((total, team) => total + pick(team), 0)
   return {
-    submitted: percentage(
-      sum((team) => team.answers.submitted),
+    answered: percentage(
+      sum((team) => team.answers.answered),
       sum((team) => team.answers.total),
     ),
     graded: percentage(
